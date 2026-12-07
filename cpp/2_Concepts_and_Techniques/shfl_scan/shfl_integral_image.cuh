@@ -129,7 +129,8 @@ __device__ packed_result get_prefix_sum(const uint4 &data, const cg::thread_bloc
     __syncthreads();
 
     if (warp_id == 0) {
-        unsigned int warp_sum = sums[lane_id];
+        const unsigned int nwarps = blockDim.x / 32;
+        unsigned int warp_sum = (lane_id < nwarps) ? sums[lane_id] : 0u;
 
 #pragma unroll
         for (unsigned int i = 1; i <= 16; i *= 2) {
@@ -173,7 +174,13 @@ __global__ void shfl_intimage_rows(const uint4 *img, uint4 *integral_image)
     const unsigned int id = threadIdx.x;
     // pointer to head of current scanline
     const uint4  *scanline = &img[blockIdx.x * 120];
-    packed_result result   = get_prefix_sum(scanline[id], cta);
+    uint4 input = {};
+
+    if (id < 120) {
+        input = scanline[id];
+    }
+
+    packed_result result = get_prefix_sum(input, cta);
 
     // This access helper allows packed_result to stay optimized as registers
     // rather than spill to stack
@@ -237,9 +244,13 @@ __global__ void shfl_intimage_rows(const uint4 *img, uint4 *integral_image)
     result.w = tile.shfl_xor(result.w, 3);
 
     // First batch
-    integral_image[blockOffset + idMask + idShift] = idxToElem(idMask);
+    if (id < 120) {
+        integral_image[blockOffset + idMask + idShift] = idxToElem(idMask);
+    }
     // Second batch offset by 2
-    integral_image[blockOffset + idSwizzle + idShift + 8] = idxToElem(idSwizzle);
+    if (id < 120) {
+        integral_image[blockOffset + idSwizzle + idShift + 8] = idxToElem(idSwizzle);
+    }
 
     // continuing from the above example,
     // this use of __shfl_xor() places the y0..y3 and w0..w3 data
@@ -250,9 +261,13 @@ __global__ void shfl_intimage_rows(const uint4 *img, uint4 *integral_image)
     result.w = tile.shfl_xor(result.w, 1);
 
     // First batch
-    integral_image[blockOffset + idMask + idShift + 4] = idxToElem(idMask);
+    if (id < 120) {
+        integral_image[blockOffset + idMask + idShift + 4] = idxToElem(idMask);
+    }
     // Second batch offset by 2
-    integral_image[blockOffset + idSwizzle + idShift + 12] = idxToElem(idSwizzle);
+    if (id < 120) {
+        integral_image[blockOffset + idSwizzle + idShift + 12] = idxToElem(idSwizzle);
+    }
 }
 
 // This kernel computes columnwise prefix sums.  When the data input is

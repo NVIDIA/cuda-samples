@@ -324,7 +324,7 @@ bool shuffle_integral_image_test()
     memset(h_image, 0, sz);
 
     // each thread handles 16 values, use 1 block/row
-    int blockSize = iDivUp(w, 16);
+    int blockSize = ((iDivUp(w, 16) + 31) / 32) * 32;
     // launch 1 block / row
     int gridSize = h;
 
