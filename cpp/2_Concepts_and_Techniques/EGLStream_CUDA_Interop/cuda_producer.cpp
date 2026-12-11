@@ -246,10 +246,10 @@ CUresult cudaProducerTest(test_cuda_producer_s *cudaProducer, char *file)
         else
             cudaEgl.frame.pArray[i] = cudaArr[i];
     }
-    cudaEgl.width          = copyWidthInBytes[0];
+    cudaEgl.width          = cudaProducer->width;
     cudaEgl.depth          = 1;
     cudaEgl.height         = copyHeight[0];
-    cudaEgl.pitch          = cudaProducer->pitchLinearOutput ? cudaEgl.width : 0;
+    cudaEgl.pitch          = cudaProducer->pitchLinearOutput ? copyWidthInBytes[0] : 0;
     cudaEgl.frameType      = cudaProducer->pitchLinearOutput ? CU_EGL_FRAME_TYPE_PITCH : CU_EGL_FRAME_TYPE_ARRAY;
     cudaEgl.planeCount     = surfNum;
     cudaEgl.numChannels    = (eglColorFormat == CU_EGL_COLOR_FORMAT_ARGB) ? 4 : 1;
@@ -350,7 +350,7 @@ CUresult cudaDeviceCreateProducer(test_cuda_producer_s *cudaProducer, CUdevice d
     desc.Depth       = 1;
     desc.Flags       = CUDA_ARRAY3D_SURFACE_LDST;
     desc.NumChannels = 4;
-    desc.Width       = WIDTH * 4;
+    desc.Width       = WIDTH;
     desc.Height      = HEIGHT;
     status           = cuArray3DCreate(&cudaProducer->cudaArrARGB[0], &desc);
     if (status != CUDA_SUCCESS) {
