@@ -97,13 +97,13 @@ def find_executables(root_dir):
 
 def run_single_test_instance(executable, args, output_file, global_args, run_description):
     """Run a single instance of a test executable with specific arguments."""
-    exe_path = str(executable)
-    exe_name = executable.name
+    exe = executable.resolve()
+    exe_name = exe.name
 
     safe_print(f"Starting {exe_name} {run_description}")
 
     try:
-        cmd = [str(executable.resolve())]
+        cmd = [str(exe)]
         cmd.extend(args)
         if global_args:
             cmd.extend(global_args)
@@ -117,7 +117,7 @@ def run_single_test_instance(executable, args, output_file, global_args, run_des
                 stdout=f,
                 stderr=subprocess.STDOUT,
                 timeout=300,  # 5 minute timeout
-                cwd=os.path.dirname(exe_path) # Execute in the executable's directory
+                cwd=str(exe.parent) # Execute in the executable's directory
             )
 
         if result.returncode == 0:
