@@ -206,6 +206,7 @@ bool inline findModulePath(const char *module_file, string &module_path, char **
 
     if (actual_path) {
         module_path = actual_path;
+        free(actual_path);
     }
     else {
         printf("> findModulePath file not found: <%s> \n", module_file);
