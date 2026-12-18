@@ -34,6 +34,7 @@
  */
 
 // Includes
+#include <cstddef>
 #include <cstring>
 #include <cuda.h>
 #include <iostream>
@@ -130,40 +131,38 @@ int main(int argc, char **argv)
 
     checkCudaErrors(cuMemcpyHtoD(d_B, h_B, size));
 
-    if (1) {
-        // This is the new CUDA 4.0 API for Kernel Parameter Passing and Kernel
-        // Launch (simpler method)
+    // Grid/Block configuration
+    int threadsPerBlock = 256;
+    int blocksPerGrid   = (N + threadsPerBlock - 1) / threadsPerBlock;
 
-        // Grid/Block configuration
-        int threadsPerBlock = 256;
-        int blocksPerGrid   = (N + threadsPerBlock - 1) / threadsPerBlock;
-
+    if (!checkCmdLineFlag(argc, (const char **)argv, "packed")) {
+        // Pass an array of pointers to the individual arguments.
         void *args[] = {&d_A, &d_B, &d_C, &N};
 
         // Launch the CUDA kernel
         checkCudaErrors(cuLaunchKernel(vecAdd_kernel, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, args, NULL));
     }
     else {
-        // This is the new CUDA 4.0 API for Kernel Parameter Passing and Kernel
-        // Launch (advanced method)
-        int   offset = 0;
-        void *argBuffer[16];
-        *((CUdeviceptr *)&argBuffer[offset]) = d_A;
-        offset += sizeof(d_A);
-        *((CUdeviceptr *)&argBuffer[offset]) = d_B;
-        offset += sizeof(d_B);
-        *((CUdeviceptr *)&argBuffer[offset]) = d_C;
-        offset += sizeof(d_C);
-        *((int *)&argBuffer[offset]) = N;
-        offset += sizeof(N);
-
-        // Grid/Block configuration
-        int threadsPerBlock = 256;
-        int blocksPerGrid   = (N + threadsPerBlock - 1) / threadsPerBlock;
+        // Match the parameter layout of VecAdd_kernel in a single buffer.
+        struct KernelArgs
+        {
+            CUdeviceptr A;
+            CUdeviceptr B;
+            CUdeviceptr C;
+            int         N;
+        };
+        KernelArgs argBuffer = {d_A, d_B, d_C, N};
+        // Exclude any trailing padding after the last kernel parameter.
+        size_t argBufferSize = offsetof(KernelArgs, N) + sizeof(argBuffer.N);
+        void  *extra[]       = {CU_LAUNCH_PARAM_BUFFER_POINTER,
+                                &argBuffer,
+                                CU_LAUNCH_PARAM_BUFFER_SIZE,
+                                &argBufferSize,
+                                CU_LAUNCH_PARAM_END};
 
         // Launch the CUDA kernel
         checkCudaErrors(
-            cuLaunchKernel(vecAdd_kernel, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, NULL, argBuffer));
+            cuLaunchKernel(vecAdd_kernel, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, NULL, extra));
     }
 
 #ifdef _DEBUG

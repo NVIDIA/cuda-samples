@@ -4,6 +4,8 @@
 
 This sample implements matrix multiplication and uses the new CUDA 4.0 kernel launch Driver API. It has been written for clarity of exposition to illustrate various CUDA programming principles, not with the goal of providing the most performant generic kernel for matrix multiplication. CUBLAS provides high-performance matrix multiplication.
 
+By default, `cuLaunchKernel` receives an array of argument pointers. Run `matrixMulDrv --packed` to pass the same arguments in a single buffer through `extra`.
+
 ## Key Concepts
 
 CUDA Driver API, Matrix Multiply
