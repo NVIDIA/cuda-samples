@@ -74,8 +74,11 @@ template <> struct SharedMemory<double>
 
 template <class T> __device__ __forceinline__ T warpReduceSum(unsigned int mask, T mySum)
 {
-    for (int offset = warpSize / 2; offset > 0; offset /= 2) {
-        mySum += __shfl_down_sync(mask, mySum, offset);
+    // Both stages of reduce7 use a power-of-two number of consecutive lanes starting at lane 0.
+    // The mask selects the participants, but only the shuffle width bounds the source lane.
+    const int width = __popc(mask);
+    for (int offset = width / 2; offset > 0; offset /= 2) {
+        mySum += __shfl_down_sync(mask, mySum, offset, width);
     }
     return mySum;
 }
@@ -488,7 +491,7 @@ __global__ void reduce7(const T *__restrict__ g_idata, T *__restrict__ g_odata, 
     // SM 8.0
     mySum = warpReduceSum<T>(mask, mySum);
 
-    // each thread puts its local sum into shared memory
+    // Lane 0 of each warp stores the warp sum for the final reduction.
     if ((tid % warpSize) == 0) {
         sdata[tid / warpSize] = mySum;
     }
@@ -639,8 +642,7 @@ template <class T> void reduce(int size, int threads, int blocks, int whichKerne
     // worth of shared memory so that we don't index shared memory out of bounds
     int smemSize = (threads <= 32) ? 2 * threads * sizeof(T) : threads * sizeof(T);
 
-    // as kernel 9 - multi_warp_cg_reduce cannot work for more than 64 threads
-    // we choose to set kernel 7 for this purpose.
+    // Kernel 9 uses two groups of at least one warp each. Use kernel 7 for smaller blocks.
     if (threads < 64 && whichKernel == 9) {
         whichKernel = 7;
     }
@@ -896,7 +898,7 @@ template <class T> void reduce(int size, int threads, int blocks, int whichKerne
         else {
             switch (threads) {
             case 1024:
-                reduce7<T, 1024, true><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
+                reduce7<T, 1024, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
                 break;
             case 512:
                 reduce7<T, 512, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
