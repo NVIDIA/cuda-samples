@@ -153,6 +153,8 @@ void runTest(int argc, char **argv)
     // allocate mem for the result on host side
     float *h_C = reinterpret_cast<float *>(malloc(mem_size_C));
 
+    const bool usePackedArgs = checkCmdLineFlag(argc, (const char **)argv, "packed");
+
     // create and start timer
     StopWatchInterface *timer = NULL;
     sdkCreateTimer(&timer);
@@ -160,18 +162,15 @@ void runTest(int argc, char **argv)
     // start the timer
     sdkStartTimer(&timer);
 
-    // There are two ways to launch CUDA kernels via the Driver API.
-    // In this CUDA Sample, we illustrate both ways to pass parameters
-    // and specify parameters.  By default we use the simpler method.
     dim3 block(block_size, block_size, 1);
     dim3 grid(WC / block_size, HC / block_size, 1);
 
-    if (1) {
-        // This is the new CUDA 4.0 API for Kernel Parameter passing and Kernel
-        // Launching (simplier method)
-        size_t Matrix_Width_A = (size_t)WA;
-        size_t Matrix_Width_B = (size_t)WB;
-        void  *args[5]        = {&d_C, &d_A, &d_B, &Matrix_Width_A, &Matrix_Width_B};
+    size_t Matrix_Width_A = (size_t)WA;
+    size_t Matrix_Width_B = (size_t)WB;
+
+    if (!usePackedArgs) {
+        // Pass an array of pointers to the individual arguments.
+        void *args[5] = {&d_C, &d_A, &d_B, &Matrix_Width_A, &Matrix_Width_B};
         // new CUDA 4.0 Driver API Kernel launch call
         checkCudaErrors(cuLaunchKernel(matrixMul,
                                        grid.x,
@@ -186,30 +185,22 @@ void runTest(int argc, char **argv)
                                        NULL));
     }
     else {
-        // This is the new CUDA 4.0 API for Kernel Parameter passing and Kernel
-        // Launching (advanced method)
-        int  offset = 0;
-        char argBuffer[256];
-
-        // pass in launch parameters (not actually de-referencing CUdeviceptr).
-        // CUdeviceptr is storing the value of the parameters
-        *(reinterpret_cast<CUdeviceptr *>(&argBuffer[offset])) = d_C;
-        offset += sizeof(d_C);
-        *(reinterpret_cast<CUdeviceptr *>(&argBuffer[offset])) = d_A;
-        offset += sizeof(d_A);
-        *(reinterpret_cast<CUdeviceptr *>(&argBuffer[offset])) = d_B;
-        offset += sizeof(d_B);
-
-        size_t Matrix_Width_A = (size_t)WA;
-        size_t Matrix_Width_B = (size_t)WB;
-
-        *(reinterpret_cast<CUdeviceptr *>(&argBuffer[offset])) = Matrix_Width_A;
-        offset += sizeof(Matrix_Width_A);
-        *(reinterpret_cast<CUdeviceptr *>(&argBuffer[offset])) = Matrix_Width_B;
-        offset += sizeof(Matrix_Width_B);
-
-        void *kernel_launch_config[5] = {
-            CU_LAUNCH_PARAM_BUFFER_POINTER, argBuffer, CU_LAUNCH_PARAM_BUFFER_SIZE, &offset, CU_LAUNCH_PARAM_END};
+        // Match the parameter layout of the 64-bit matrix multiplication kernels.
+        struct KernelArgs
+        {
+            CUdeviceptr C;
+            CUdeviceptr A;
+            CUdeviceptr B;
+            size_t      wA;
+            size_t      wB;
+        };
+        KernelArgs argBuffer     = {d_C, d_A, d_B, Matrix_Width_A, Matrix_Width_B};
+        size_t     argBufferSize = sizeof(argBuffer);
+        void      *extra[]       = {CU_LAUNCH_PARAM_BUFFER_POINTER,
+                                    &argBuffer,
+                                    CU_LAUNCH_PARAM_BUFFER_SIZE,
+                                    &argBufferSize,
+                                    CU_LAUNCH_PARAM_END};
 
         // new CUDA 4.0 Driver API Kernel launch call
         checkCudaErrors(cuLaunchKernel(matrixMul,
@@ -222,7 +213,7 @@ void runTest(int argc, char **argv)
                                        2 * block_size * block_size * sizeof(float),
                                        NULL,
                                        NULL,
-                                       reinterpret_cast<void **>(&kernel_launch_config)));
+                                       extra));
     }
 
     // copy result from device to host

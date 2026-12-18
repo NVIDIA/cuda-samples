@@ -86,7 +86,8 @@ CUmodule  cuModule;
 void showHelp()
 {
     printf("\n> [%s] Command line options\n", sSDKsample);
-    printf("\t-device=n          (where n=0,1,2.... for the GPU device)\n\n");
+    printf("\t-device=n          (where n=0,1,2.... for the GPU device)\n");
+    printf("\t--packed           Pass kernel arguments in a single buffer\n\n");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -182,15 +183,11 @@ void runTest(int argc, char **argv)
 
     checkCudaErrors(cuTexObjectCreate(&TexObject, &ResDesc, &TexDesc, NULL));
 
-    // There are two ways to launch CUDA kernels via the Driver API.
-    // In this CUDA Sample, we illustrate both ways to pass parameters
-    // and specify parameters.  By default we use the simpler method.
     int                 block_size = 8;
     StopWatchInterface *timer      = NULL;
 
-    if (1) {
-        // This is the new CUDA 4.0 API for Kernel Parameter passing and Kernel
-        // Launching (simpler method)
+    if (!checkCmdLineFlag(argc, (const char **)argv, "packed")) {
+        // Pass an array of pointers to the individual arguments.
         void *args[5] = {&d_data, &width, &height, &angle, &TexObject};
 
         checkCudaErrors(cuLaunchKernel(
@@ -204,27 +201,22 @@ void runTest(int argc, char **argv)
             transform, (width / block_size), (height / block_size), 1, block_size, block_size, 1, 0, NULL, args, NULL));
     }
     else {
-        // This is the new CUDA 4.0 API for Kernel Parameter passing and Kernel
-        // Launching (advanced method)
-        int  offset = 0;
-        char argBuffer[256];
-
-        // pass in launch parameters (not actually de-referencing CUdeviceptr).
-        // CUdeviceptr is
-        // storing the value of the parameters
-        *((CUdeviceptr *)&argBuffer[offset]) = d_data;
-        offset += sizeof(d_data);
-        *((unsigned int *)&argBuffer[offset]) = width;
-        offset += sizeof(width);
-        *((unsigned int *)&argBuffer[offset]) = height;
-        offset += sizeof(height);
-        *((float *)&argBuffer[offset]) = angle;
-        offset += sizeof(angle);
-        *((CUtexObject *)&argBuffer[offset]) = TexObject;
-        offset += sizeof(TexObject);
-
-        void *kernel_launch_config[5] = {
-            CU_LAUNCH_PARAM_BUFFER_POINTER, argBuffer, CU_LAUNCH_PARAM_BUFFER_SIZE, &offset, CU_LAUNCH_PARAM_END};
+        // Match transformKernel's layout, including padding before the 8-byte texture handle.
+        struct KernelArgs
+        {
+            CUdeviceptr data;
+            int         width;
+            int         height;
+            float       theta;
+            alignas(8) CUtexObject tex;
+        };
+        KernelArgs argBuffer     = {d_data, static_cast<int>(width), static_cast<int>(height), angle, TexObject};
+        size_t     argBufferSize = sizeof(argBuffer);
+        void      *extra[]       = {CU_LAUNCH_PARAM_BUFFER_POINTER,
+                                    &argBuffer,
+                                    CU_LAUNCH_PARAM_BUFFER_SIZE,
+                                    &argBufferSize,
+                                    CU_LAUNCH_PARAM_END};
 
         // new CUDA 4.0 Driver API Kernel launch call (warmup)
         checkCudaErrors(cuLaunchKernel(transform,
@@ -237,7 +229,7 @@ void runTest(int argc, char **argv)
                                        0,
                                        NULL,
                                        NULL,
-                                       (void **)&kernel_launch_config));
+                                       extra));
         checkCudaErrors(cuCtxSynchronize());
         sdkCreateTimer(&timer);
         sdkStartTimer(&timer);
@@ -251,9 +243,9 @@ void runTest(int argc, char **argv)
                                        block_size,
                                        1,
                                        0,
-                                       0,
                                        NULL,
-                                       (void **)&kernel_launch_config));
+                                       NULL,
+                                       extra));
     }
 
     checkCudaErrors(cuCtxSynchronize());

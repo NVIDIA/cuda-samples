@@ -4,6 +4,8 @@
 
 Simple example that demonstrates use of Textures in CUDA.  This sample uses the new CUDA 4.0 kernel launch Driver API.
 
+By default, `cuLaunchKernel` receives an array of argument pointers. Run `simpleTextureDrv --packed` to pass the same arguments in a single buffer through `extra`.
+
 ## Key Concepts
 
 CUDA Driver API, Texture, Image Processing
