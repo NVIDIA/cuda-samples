@@ -137,6 +137,9 @@ void runTest(int argc, char **argv)
 
     if (ref_path == NULL) {
         printf("Unable to find reference file %s\n", ref_filename);
+        free(h_data_ref);
+        free(h_data);
+        free(image_path);
         exit(EXIT_FAILURE);
     }
 
@@ -294,6 +297,9 @@ void runTest(int argc, char **argv)
     checkCudaErrors(cuMemFree(d_data));
     checkCudaErrors(cuArrayDestroy(cu_array));
 
+    free(h_odata);
+    free(h_data_ref);
+    free(h_data);
     free(image_path);
     free(ref_path);
 

@@ -384,6 +384,7 @@ bool inline findFatbinPath(const char *module_file, std::string &module_path, ch
     if (actual_path)
     {
         module_path = actual_path;
+        free(actual_path);
     }
     else
     {

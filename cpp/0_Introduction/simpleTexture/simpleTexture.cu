@@ -155,6 +155,9 @@ void runTest(int argc, char **argv)
 
     if (refPath == NULL) {
         printf("Unable to find reference image file: %s\n", refFilename);
+        free(hDataRef);
+        free(hData);
+        free(imagePath);
         exit(EXIT_FAILURE);
     }
 
@@ -243,6 +246,9 @@ void runTest(int argc, char **argv)
     checkCudaErrors(cudaDestroyTextureObject(tex));
     checkCudaErrors(cudaFree(dData));
     checkCudaErrors(cudaFreeArray(cuArray));
+    free(hOutputData);
+    free(hDataRef);
+    free(hData);
     free(imagePath);
     free(refPath);
 }
