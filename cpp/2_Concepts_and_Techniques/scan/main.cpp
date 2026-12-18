@@ -104,14 +104,14 @@ int main(int argc, char **argv)
         printf(" ...Results %s\n\n", (localFlag == 1) ? "Match" : "DON'T Match !!!");
         globalFlag = globalFlag && localFlag;
 
-        // Data log
+        // Each timed iteration scans N / arrayLength arrays, for a total of N elements.
         if (arrayLength == MAX_SHORT_ARRAY_SIZE) {
             printf("\n");
             printf("scan, Throughput = %.4f MElements/s, Time = %.5f s, Size = %u "
                    "Elements, NumDevsUsed = %u, Workgroup = %u\n",
-                   (1.0e-6 * (double)arrayLength / timerValue),
+                   (1.0e-6 * N / timerValue),
                    timerValue,
-                   (unsigned int)arrayLength,
+                   N,
                    1,
                    (unsigned int)szWorkgroup);
             printf("\n");
@@ -156,14 +156,14 @@ int main(int argc, char **argv)
         printf(" ...Results %s\n\n", (localFlag == 1) ? "Match" : "DON'T Match !!!");
         globalFlag = globalFlag && localFlag;
 
-        // Data log
+        // As in the short-array case, the timer covers the entire batch.
         if (arrayLength == MAX_LARGE_ARRAY_SIZE) {
             printf("\n");
             printf("scan, Throughput = %.4f MElements/s, Time = %.5f s, Size = %u "
                    "Elements, NumDevsUsed = %u, Workgroup = %u\n",
-                   (1.0e-6 * (double)arrayLength / timerValue),
+                   (1.0e-6 * N / timerValue),
                    timerValue,
-                   (unsigned int)arrayLength,
+                   N,
                    1,
                    (unsigned int)szWorkgroup);
             printf("\n");

@@ -33,8 +33,7 @@ namespace cg = cooperative_groups;
 
 #include "scan_common.h"
 
-// All three kernels run 512 threads per workgroup
-// Must be a power of two
+// All three kernels use this power-of-two block size.
 #define THREADBLOCK_SIZE 256
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -170,8 +169,8 @@ __global__ void uniformUpdate(uint4 *d_Data, uint *d_Buffer)
 ////////////////////////////////////////////////////////////////////////////////
 // Interface function
 ////////////////////////////////////////////////////////////////////////////////
-// Derived as 32768 (max power-of-two gridDim.x) * 4 * THREADBLOCK_SIZE
-// Due to scanExclusiveShared<<<>>>() 1D block addressing
+// Each scanExclusiveShared block handles 4 * THREADBLOCK_SIZE elements.
+// At 256 threads per block, the maximum batch spans 65536 blocks.
 extern "C" const uint MAX_BATCH_ELEMENTS   = 64 * 1048576;
 extern "C" const uint MIN_SHORT_ARRAY_SIZE = 4;
 extern "C" const uint MAX_SHORT_ARRAY_SIZE = 4 * THREADBLOCK_SIZE;
