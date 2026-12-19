@@ -34,9 +34,10 @@ showcasing the modern cuda.core API for:
 - Stream management (Stream)
 - Event timing (EventOptions)
 
-Two histogram approaches are compared:
+Three histogram approaches are compared:
 1. Global Atomics - All threads atomically update global memory
 2. Privatized Histograms - Shared memory reduces global atomic contention
+3. Warp Aggregation - Lanes with the same bin share one global atomic
 """
 
 import sys
@@ -60,7 +61,7 @@ except ImportError as e:
 
 NUM_BINS = 256
 
-# CUDA C source code for both histogram kernels
+# CUDA C source code for the histogram kernels
 HISTOGRAM_KERNELS = r"""
 // Global Atomics - simple but high contention on popular bins
 extern "C" __global__
@@ -70,6 +71,22 @@ void histogram_global(const unsigned char* data, unsigned int* histogram, int n)
 
     for (int i = idx; i < n; i += stride) {
         atomicAdd(&histogram[data[i]], 1);
+    }
+}
+
+// Warp aggregation - useful when many lanes update the same bin.
+extern "C" __global__
+void histogram_warp(const unsigned char* data, unsigned int* histogram, int n) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int stride = blockDim.x * gridDim.x;
+    int lane = threadIdx.x % warpSize;
+
+    for (int i = idx; i < n; i += stride) {
+        unsigned int bin = data[i];
+        // The final iteration may contain only part of a warp.
+        unsigned int peers = __match_any_sync(__activemask(), bin);
+        if (lane == __ffs(peers) - 1)
+            atomicAdd(&histogram[bin], __popc(peers));
     }
 }
 
@@ -133,102 +150,45 @@ def _run_histogram(device, stream):
     program = Program(HISTOGRAM_KERNELS, code_type="c++", options=options)
     object_code = program.compile("cubin")
 
-    kernel_global = object_code.get_kernel("histogram_global")
-    kernel_privatized = object_code.get_kernel("histogram_privatized")
+    kernels = [
+        ("Global", object_code.get_kernel("histogram_global")),
+        ("Privatized", object_code.get_kernel("histogram_privatized")),
+        ("Warp aggregated", object_code.get_kernel("histogram_warp")),
+    ]
     print(f"  Compiled for architecture: {arch}")
 
-    # Generate test data directly on GPU (more efficient than CPU->GPU copy)
     n = 10_000_000
-    print(f"\nGenerating {n:,} random values on GPU...")
-    data_gpu = cp.random.randint(0, 256, size=n, dtype=cp.uint8)
-    hist_gpu = cp.zeros(NUM_BINS, dtype=cp.uint32)
-
-    # Compute reference histogram on CPU for verification
-    data_cpu = cp.asnumpy(data_gpu)
-    hist_cpu, _ = np.histogram(data_cpu, bins=NUM_BINS, range=(0, 256))
-    hist_cpu = hist_cpu.astype(np.uint32)
-
-    # Configure kernel launch using cuda.core.LaunchConfig
     block_size = 256
     grid_size = min((n + block_size - 1) // block_size, 1024)
     config = LaunchConfig(grid=(grid_size,), block=(block_size,))
-
-    print("\nVerifying correctness...")
-
-    # Ensure CuPy allocations complete before kernel launch on our stream
-    stream.sync()
-
-    # Launch global atomics kernel (hist_gpu is already zeros from cp.zeros)
-    launch(
-        stream, config, kernel_global, data_gpu.data.ptr, hist_gpu.data.ptr, np.int32(n)
-    )
-    stream.sync()
-
-    hist_global = cp.asnumpy(hist_gpu)
-    global_ok = np.array_equal(hist_cpu, hist_global)
-    print(f"  Global atomics:     {'PASSED' if global_ok else 'FAILED'}")
-
-    # Reset histogram and launch privatized kernel (fill on same stream)
-    hist_gpu.fill(0)
-    launch(
-        stream,
-        config,
-        kernel_privatized,
-        data_gpu.data.ptr,
-        hist_gpu.data.ptr,
-        np.int32(n),
-    )
-    stream.sync()
-
-    hist_privatized = cp.asnumpy(hist_gpu)
-    privatized_ok = np.array_equal(hist_cpu, hist_privatized)
-    print(f"  Privatized atomics: {'PASSED' if privatized_ok else 'FAILED'}")
-
-    if not (global_ok and privatized_ok):
-        sys.exit(1)
-
-    # Benchmark using cuda.core Events (explicit Event objects recorded on stream)
-    print("\nBenchmarking (100 iterations)...")
+    hist_gpu = cp.empty(NUM_BINS, dtype=cp.uint32)
     num_iterations = 100
     event_opts = EventOptions(timing_enabled=True)
     start_event = device.create_event(options=event_opts)
     end_event = device.create_event(options=event_opts)
 
-    # Benchmark global atomics
-    stream.record(start_event)
-    for _ in range(num_iterations):
-        hist_gpu.fill(0)
-        launch(
-            stream,
-            config,
-            kernel_global,
-            data_gpu.data.ptr,
-            hist_gpu.data.ptr,
-            np.int32(n),
-        )
-    stream.record(end_event)
-    end_event.sync()
-    time_global = (end_event - start_event) / num_iterations
+    # Compare a broad distribution with one where many lanes share a bin.
+    for bins in (NUM_BINS, 4):
+        print(f"\n{n:,} values across {bins} bins ({num_iterations} iterations)")
+        data_gpu = cp.random.randint(0, bins, size=n, dtype=cp.uint8)
+        expected = np.bincount(cp.asnumpy(data_gpu), minlength=NUM_BINS)
+        args = (data_gpu.data.ptr, hist_gpu.data.ptr, np.int32(n))
 
-    # Benchmark privatized
-    stream.record(start_event)
-    for _ in range(num_iterations):
-        hist_gpu.fill(0)
-        launch(
-            stream,
-            config,
-            kernel_privatized,
-            data_gpu.data.ptr,
-            hist_gpu.data.ptr,
-            np.int32(n),
-        )
-    stream.record(end_event)
-    end_event.sync()
-    time_privatized = (end_event - start_event) / num_iterations
+        for name, kernel in kernels:
+            # Warm up and verify every bin, including the unused ones.
+            hist_gpu.fill(0)
+            launch(stream, config, kernel, *args)
+            if not np.array_equal(expected, cp.asnumpy(hist_gpu)):
+                sys.exit(f"  {name} failed verification with {bins} bins")
 
-    print(f"  Global atomics:     {time_global:.3f} ms")
-    print(f"  Privatized atomics: {time_privatized:.3f} ms")
-    print(f"  Speedup:            {time_global / time_privatized:.1f}x")
+            stream.record(start_event)
+            for _ in range(num_iterations):
+                hist_gpu.fill(0)
+                launch(stream, config, kernel, *args)
+            stream.record(end_event)
+            end_event.sync()
+            elapsed = (end_event - start_event) / num_iterations
+            print(f"  {name}: {elapsed:.3f} ms")
 
     print("\nTest PASSED")
 

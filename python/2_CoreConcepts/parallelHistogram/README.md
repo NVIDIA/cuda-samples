@@ -2,10 +2,11 @@
 
 ## Description
 
-Compute histograms on the GPU using atomic operations to handle concurrent updates from multiple threads. This sample demonstrates the modern **cuda.core API** for kernel compilation and launch, comparing two approaches:
+Compute histograms on the GPU using atomic operations to handle concurrent updates from multiple threads. This sample demonstrates the modern **cuda.core API** for kernel compilation and launch, comparing three approaches:
 
 1. **Global Atomics** - All threads atomically update a single global histogram
 2. **Privatized Histograms** - Each block uses shared memory, then merges to global
+3. **Warp Aggregation** - Lanes targeting the same bin elect one lane to update it
 
 ## What You'll Learn
 
@@ -26,12 +27,19 @@ When multiple threads update the same histogram bin, a race condition occurs. At
 atomicAdd(&histogram[data[i]], 1);  // Thread-safe increment
 ```
 
-### Global vs Privatized Atomics
+### Comparing Atomic Updates
 
 | Approach | Pros | Cons |
 |----------|------|------|
 | Global | Simple | High contention on popular bins |
-| Privatized | Significantly faster | Extra shared memory, synchronization |
+| Privatized | Fewer global updates | Extra shared memory, synchronization |
+| Warp aggregated | One global update per distinct bin among participating lanes | Extra matching work for widely distributed inputs |
+
+`__match_any_sync` groups lanes by input value. The first lane of each group
+adds the group's population count. For example, a full warp reading just
+four distinct values can issue four atomic updates instead of 32. With
+256 uniformly sampled bins, there are usually fewer duplicates. Compare
+both distributions on your GPU before choosing a strategy.
 
 ## Key APIs
 
@@ -90,16 +98,15 @@ Compute Capability: ComputeCapability(major=X, minor=Y)
 Compiling CUDA kernels with cuda.core.Program...
   Compiled for architecture: sm_XY
 
-Generating 10,000,000 random values on GPU...
+10,000,000 values across 256 bins (100 iterations)
+  Global: X.XXX ms
+  Privatized: X.XXX ms
+  Warp aggregated: X.XXX ms
 
-Verifying correctness...
-  Global atomics:     PASSED
-  Privatized atomics: PASSED
-
-Benchmarking (100 iterations)...
-  Global atomics:     X.XXX ms
-  Privatized atomics: X.XXX ms
-  Speedup:            XXx
+10,000,000 values across 4 bins (100 iterations)
+  Global: X.XXX ms
+  Privatized: X.XXX ms
+  Warp aggregated: X.XXX ms
 
 Test PASSED
 ```
