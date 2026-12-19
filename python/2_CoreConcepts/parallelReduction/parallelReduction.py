@@ -67,7 +67,7 @@ except ImportError as e:
 
 
 # =============================================================================
-# CUDA Kernel: Parallel Reduction (optimized - no warp divergence)
+# CUDA Kernel: Parallel Reduction with a warp shuffle tail
 # =============================================================================
 REDUCTION_KERNEL: str = r"""
 extern "C" __global__
@@ -75,7 +75,7 @@ void reduce_sum(const float* __restrict__ input,
                 float* __restrict__ output, int n) {
     /*
      * Parallel reduction using grid-stride loop (canonical pattern) and
-     * sequential thread IDs for the reduction tree (avoids warp divergence).
+     * sequential thread IDs for the reduction tree.
      *
      * Grid-stride loop: each thread processes multiple elements
      *   for (i = tid; i < n; i += gridDim.x * blockDim.x)
@@ -95,17 +95,31 @@ void reduce_sum(const float* __restrict__ input,
     sdata[tid] = sum;
     __syncthreads();
 
-    // Reduction in shared memory (sequential addressing - no divergence)
-    for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {
-        if (tid < s) {
-            sdata[tid] += sdata[tid + s];
+    // Keep the unpaired value in the lower half when the count is odd.
+    unsigned int count = blockDim.x;
+    while (count > warpSize) {
+        unsigned int next = (count + 1) / 2;
+        if (tid < count - next) {
+            sdata[tid] += sdata[tid + next];
         }
-        __syncthreads();  // Wait for all threads before next iteration
+        __syncthreads();
+        count = next;
     }
 
-    // Thread 0 writes block result
-    if (tid == 0) {
-        output[blockIdx.x] = sdata[0];
+    // The first warp can finish in registers without further block barriers.
+    // All lanes participate, but only valid pairs consume the shuffled value.
+    if (tid < warpSize) {
+        float value = sdata[tid];
+        #pragma unroll
+        for (unsigned int offset = warpSize / 2; offset > 0; offset >>= 1) {
+            float other = __shfl_down_sync(0xffffffffu, value, offset);
+            if (tid < offset && tid + offset < count) {
+                value += other;
+            }
+        }
+        if (tid == 0) {
+            output[blockIdx.x] = value;
+        }
     }
 }
 """
@@ -121,6 +135,8 @@ def compile_kernel(device: Device) -> Kernel:
 
 def reduction_stage_output_counts(n: int, block_size: int) -> list[int]:
     """Lengths of intermediate arrays for each multi-launch reduction stage."""
+    if block_size < 2:
+        raise ValueError("block_size must be at least 2 for reduction to progress")
     counts: list[int] = []
     while n > 1:
         num_blocks = math.ceil(n / block_size)
@@ -153,10 +169,9 @@ def reduce_custom(
     """
     n = len(d_input)
     current = d_input
-    stage = 0
 
+    expected_counts = reduction_stage_output_counts(n, block_size)
     if work_buffers is not None:
-        expected_counts = reduction_stage_output_counts(n, block_size)
         if len(work_buffers) != len(expected_counts):
             msg = (
                 f"work_buffers length {len(work_buffers)} != "
@@ -164,8 +179,7 @@ def reduce_custom(
             )
             raise ValueError(msg)
 
-    while n > 1:
-        num_blocks = math.ceil(n / block_size)
+    for stage, num_blocks in enumerate(expected_counts):
         if work_buffers is not None:
             d_output = work_buffers[stage]
             if d_output.size < num_blocks:
@@ -193,7 +207,6 @@ def reduce_custom(
 
         current = d_output
         n = num_blocks
-        stage += 1
 
     if sync:
         stream.sync()
