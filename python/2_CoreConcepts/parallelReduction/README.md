@@ -27,6 +27,13 @@ Step 3:   [sum of all]                       thread 0 only
 
 This requires only `log2(N)` steps to reduce N elements.
 
+For odd counts in shared memory, round the lower half up and keep its last
+value unpaired. Once at most 32 values remain, the first warp finishes with
+`__shfl_down_sync`. Only lanes with a valid partner use the shuffled value.
+For a 256-thread block this removes five block-wide barriers. Try a block
+size of 96. After the shared-memory steps only 24 values remain, so just
+the first eight lanes have a partner at shuffle offset 16.
+
 ### Avoiding Warp Divergence
 
 ```c
