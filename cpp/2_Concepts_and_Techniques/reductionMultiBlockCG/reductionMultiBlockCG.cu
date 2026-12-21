@@ -43,14 +43,11 @@
   This code performs sum reductions, but any associative operator such as
   min() or max() could also be used.
 
-  It assumes the input size is a power of 2.
-
   COMMAND LINE ARGUMENTS
 
   "--n=<N>"         :Specify the number of elements to reduce (default 33554432)
-  "--threads=<N>"   :Specify the number of threads per block (default 128)
-  "--maxblocks=<N>" :Specify the maximum number of thread blocks to launch
- (kernel 6 only, default 64)
+  "--threads=<N>"   :Threads per block, a multiple of 32 (default selected by occupancy)
+  "--maxblocks=<N>" :Upper bound on the number of blocks (default device dependent)
 */
 
 // includes, system
@@ -72,24 +69,17 @@ const char *sSDKsample = "reductionMultiBlockCG";
 
 namespace cg = cooperative_groups;
 
+constexpr int kTileSize = 32;
+
 /*
-  Parallel sum reduction using shared memory
-  - takes log(n) steps for n input elements
-  - uses n/2 threads
-  - only works for power-of-2 arrays
-
-  This version adds multiple elements per thread sequentially. This reduces the
-  overall cost of the algorithm while keeping the work complexity O(n) and the
-  step complexity O(log n).
-  (Brent's Theorem optimization)
-
-  See the CUDA SDK "reduction" sample for more information.
+  Reduce each full tile, then have one thread sum the tile results.
+  Threads without input elements contribute zero.
 */
 
 __device__ void reduceBlock(double *sdata, const cg::thread_block &cta)
 {
-    const unsigned int        tid    = cta.thread_rank();
-    cg::thread_block_tile<32> tile32 = cg::tiled_partition<32>(cta);
+    const unsigned int               tid    = cta.thread_rank();
+    cg::thread_block_tile<kTileSize> tile32 = cg::tiled_partition<kTileSize>(cta);
 
     sdata[tid] = cg::reduce(tile32, sdata[tid], cg::plus<double>());
     cg::sync(cta);
@@ -157,9 +147,8 @@ void call_reduceSinglePassMultiBlockCG(int size, int threads, int numBlocks, flo
     dim3 dimBlock(threads, 1, 1);
     dim3 dimGrid(numBlocks, 1, 1);
 
-    cudaLaunchCooperativeKernel((void *)reduceSinglePassMultiBlockCG, dimGrid, dimBlock, kernelArgs, smemSize, NULL);
-    // check if kernel execution generated an error
-    getLastCudaError("Kernel execution failed");
+    checkCudaErrors(cudaLaunchCooperativeKernel(
+        (void *)reduceSinglePassMultiBlockCG, dimGrid, dimBlock, kernelArgs, smemSize, NULL));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -227,19 +216,21 @@ unsigned int nextPow2(unsigned int x)
 
 ////////////////////////////////////////////////////////////////////////////////
 // Compute the number of threads and blocks to use for the reduction
-// We set threads / block to the minimum of maxThreads and n/2.
+// Keep complete tiles even for a single input element.
 ////////////////////////////////////////////////////////////////////////////////
-void getNumBlocksAndThreads(int n, int maxBlocks, int maxThreads, int &blocks, int &threads)
+void getNumBlocksAndThreads(int n, int maxBlocks, int requestedThreads, int &blocks, int &threads)
 {
-    if (n == 1) {
-        threads = 1;
-        blocks  = 1;
+    if (requestedThreads != 0) {
+        threads = requestedThreads;
+        blocks  = maxBlocks;
     }
     else {
         checkCudaErrors(cudaOccupancyMaxPotentialBlockSize(&blocks, &threads, reduceSinglePassMultiBlockCG));
+        blocks = min(blocks, maxBlocks);
     }
 
-    blocks = min(maxBlocks, blocks);
+    // A grid-stride loop needs at most one block per block-sized chunk of input.
+    blocks = min(blocks, 1 + (n - 1) / threads);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -265,7 +256,7 @@ float benchmarkReduce(int                 n,
         gpu_result = 0;
         sdkStartTimer(&timer);
         call_reduceSinglePassMultiBlockCG(n, numThreads, numBlocks, d_idata, d_odata);
-        cudaDeviceSynchronize();
+        checkCudaErrors(cudaDeviceSynchronize());
         sdkStopTimer(&timer);
     }
 
@@ -288,6 +279,10 @@ bool runTest(int argc, char **argv, int device)
         size = getCmdLineArgumentInt(argc, (const char **)argv, "n");
     }
 
+    if (size <= 0) {
+        fprintf(stderr, "--n must be positive\n");
+        return false;
+    }
     printf("%d elements\n", size);
 
     // Set the device to be used
@@ -295,29 +290,25 @@ bool runTest(int argc, char **argv, int device)
     checkCudaErrors(cudaSetDevice(device));
     checkCudaErrors(cudaGetDeviceProperties(&prop, device));
 
-    // create random input data on CPU
-    unsigned int bytes = size * sizeof(float);
-
-    float *h_idata = (float *)malloc(bytes);
-
-    for (int i = 0; i < size; i++) {
-        // Keep the numbers small so we don't get truncation error in the sum
-        h_idata[i] = (rand() & 0xFF) / (float)RAND_MAX;
-    }
-
     // Determine the launch configuration (threads, blocks)
-    int maxThreads = 0;
-    int maxBlocks  = 0;
+    int requestedThreads = 0;
+    int maxBlocks        = 0;
 
     if (checkCmdLineFlag(argc, (const char **)argv, "threads")) {
-        maxThreads = getCmdLineArgumentInt(argc, (const char **)argv, "threads");
-    }
-    else {
-        maxThreads = prop.maxThreadsPerBlock;
+        requestedThreads = getCmdLineArgumentInt(argc, (const char **)argv, "threads");
+        if (requestedThreads <= 0 || requestedThreads > prop.maxThreadsPerBlock || requestedThreads % kTileSize != 0) {
+            fprintf(
+                stderr, "--threads must be a positive multiple of %d up to %d\n", kTileSize, prop.maxThreadsPerBlock);
+            return false;
+        }
     }
 
     if (checkCmdLineFlag(argc, (const char **)argv, "maxblocks")) {
         maxBlocks = getCmdLineArgumentInt(argc, (const char **)argv, "maxblocks");
+        if (maxBlocks <= 0) {
+            fprintf(stderr, "--maxblocks must be positive\n");
+            return false;
+        }
     }
     else {
         maxBlocks = prop.multiProcessorCount * (prop.maxThreadsPerMultiProcessor / prop.maxThreadsPerBlock);
@@ -325,7 +316,7 @@ bool runTest(int argc, char **argv, int device)
 
     int numBlocks  = 0;
     int numThreads = 0;
-    getNumBlocksAndThreads(size, maxBlocks, maxThreads, numBlocks, numThreads);
+    getNumBlocksAndThreads(size, maxBlocks, requestedThreads, numBlocks, numThreads);
 
     // We calculate the occupancy to know how many block can actually fit on the
     // GPU
@@ -333,12 +324,26 @@ bool runTest(int argc, char **argv, int device)
     checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
         &numBlocksPerSm, reduceSinglePassMultiBlockCG, numThreads, numThreads * sizeof(double)));
 
+    if (numBlocksPerSm == 0) {
+        fprintf(stderr, "No cooperative blocks can run with %d threads per block\n", numThreads);
+        return false;
+    }
     int numSms = prop.multiProcessorCount;
     if (numBlocks > numBlocksPerSm * numSms) {
         numBlocks = numBlocksPerSm * numSms;
     }
     printf("numThreads: %d\n", numThreads);
     printf("numBlocks: %d\n", numBlocks);
+
+    // create random input data on CPU
+    size_t bytes = size * sizeof(float);
+
+    float *h_idata = (float *)malloc(bytes);
+
+    for (int i = 0; i < size; i++) {
+        // Keep the numbers small so we don't get truncation error in the sum
+        h_idata[i] = (rand() & 0xFF) / (float)RAND_MAX;
+    }
 
     // allocate mem for the result on host side
     float *h_odata = (float *)malloc(numBlocks * sizeof(float));
@@ -350,9 +355,8 @@ bool runTest(int argc, char **argv, int device)
     checkCudaErrors(cudaMalloc((void **)&d_idata, bytes));
     checkCudaErrors(cudaMalloc((void **)&d_odata, numBlocks * sizeof(float)));
 
-    // copy data directly to device memory
+    // Only the input needs initializing. Each block writes its output before the grid synchronizes.
     checkCudaErrors(cudaMemcpy(d_idata, h_idata, bytes, cudaMemcpyHostToDevice));
-    checkCudaErrors(cudaMemcpy(d_odata, h_idata, numBlocks * sizeof(float), cudaMemcpyHostToDevice));
 
     int testIterations = 100;
 
@@ -362,7 +366,7 @@ bool runTest(int argc, char **argv, int device)
     float gpu_result = 0;
 
     gpu_result = benchmarkReduce(
-        size, numThreads, numBlocks, maxThreads, maxBlocks, testIterations, timer, h_odata, d_idata, d_odata);
+        size, numThreads, numBlocks, requestedThreads, maxBlocks, testIterations, timer, h_odata, d_idata, d_odata);
 
     float reduceTime = sdkGetAverageTimerValue(&timer);
     printf("Average time: %f ms\n", reduceTime);
