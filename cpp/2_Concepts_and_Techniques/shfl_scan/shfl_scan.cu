@@ -37,6 +37,7 @@
 #include <helper_cuda.h>
 #include <helper_functions.h>
 #include <stdio.h>
+#include <vector>
 
 #include "shfl_integral_image.cuh"
 
@@ -154,39 +155,39 @@ static unsigned int iDivUp(unsigned int dividend, unsigned int divisor)
 
 // This function verifies the shuffle scan result, for the simple
 // prefix sum case.
-bool CPUverify(int *h_data, int *h_result, int n_elements)
+bool CPUverify(const int *h_data, const int *h_result, int n_elements)
 {
-    // cpu verify
-    for (int i = 0; i < n_elements - 1; i++) {
-        h_data[i + 1] = h_data[i] + h_data[i + 1];
-    }
-
-    int diff = 0;
-
-    for (int i = 0; i < n_elements; i++) {
-        diff += h_data[i] - h_result[i];
-    }
-
-    printf("CPU verify result diff (GPUvsCPU) = %d\n", diff);
-    bool bTestResult = false;
-
-    if (diff == 0)
-        bTestResult = true;
+    constexpr int    iterations = 100;
+    std::vector<int> reference(n_elements);
 
     StopWatchInterface *hTimer = NULL;
     sdkCreateTimer(&hTimer);
     sdkResetTimer(&hTimer);
     sdkStartTimer(&hTimer);
 
-    for (int j = 0; j < 100; j++)
-        for (int i = 0; i < n_elements - 1; i++) {
-            h_data[i + 1] = h_data[i] + h_data[i + 1];
+    // Scan the original input on every iteration. Repeatedly scanning the
+    // previous result overflows int even for the sample's all-ones input.
+    for (int j = 0; j < iterations; j++) {
+        int sum = 0;
+        for (int i = 0; i < n_elements; i++) {
+            sum += h_data[i];
+            reference[i] = sum;
         }
+    }
 
     sdkStopTimer(&hTimer);
     double cput = sdkGetTimerValue(&hTimer);
-    printf("CPU sum (naive) took %f ms\n", cput / 100);
-    return bTestResult;
+    sdkDeleteTimer(&hTimer);
+
+    // Count mismatches so that errors of opposite sign cannot cancel out.
+    int mismatches = 0;
+    for (int i = 0; i < n_elements; i++) {
+        mismatches += (reference[i] != h_result[i]);
+    }
+
+    printf("CPU verify result mismatches (GPUvsCPU) = %d\n", mismatches);
+    printf("CPU sum (naive) took %f ms\n", cput / iterations);
+    return mismatches == 0;
 }
 
 // this verifies the row scan result for synthetic data of all 1's
