@@ -37,6 +37,7 @@
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
 #include <time.h>
+#include <vector>
 
 template <typename T, bool floatKeys> bool testSort(int argc, char **argv)
 {
@@ -189,12 +190,24 @@ template <typename T, bool floatKeys> bool testSort(int argc, char **argv)
     // Check results
     bool bTestResult = thrust::is_sorted(h_keysSorted.begin(), h_keysSorted.end());
 
+    if (bTestResult && !keysOnly) {
+        // Each input index must appear once with its original key. Equal keys may be reordered.
+        std::vector<bool> seen(numElements, false);
+        for (unsigned int i = 0; i < numElements; ++i) {
+            const unsigned int index = h_values[i];
+            if (index >= numElements || seen[index] || h_keysSorted[i] != h_keys[index]) {
+                if (!quiet) {
+                    fprintf(stderr, "Invalid key-value pair at output %u (input index %u)\n", i, index);
+                }
+                bTestResult = false;
+                break;
+            }
+            seen[index] = true;
+        }
+    }
+
     checkCudaErrors(cudaEventDestroy(start_event));
     checkCudaErrors(cudaEventDestroy(stop_event));
-
-    if (!bTestResult && !quiet) {
-        return false;
-    }
 
     return bTestResult;
 }
@@ -214,4 +227,5 @@ int main(int argc, char **argv)
         bTestResult = testSort<unsigned int, false>(argc, argv);
 
     printf(bTestResult ? "Test passed\n" : "Test failed!\n");
+    return bTestResult ? EXIT_SUCCESS : EXIT_FAILURE;
 }
