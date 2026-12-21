@@ -160,22 +160,8 @@ __global__ void mergeHistogram64Kernel(uint *d_Histogram, uint *d_PartialHistogr
 ////////////////////////////////////////////////////////////////////////////////
 // CPU interface to GPU histogram calculator
 ////////////////////////////////////////////////////////////////////////////////
-// histogram64kernel() intermediate results buffer
-// MAX_PARTIAL_HISTOGRAM64_COUNT == 32768 and HISTOGRAM64_THREADBLOCK_SIZE == 64
-// amounts to max. 480MB of input data
-static const uint MAX_PARTIAL_HISTOGRAM64_COUNT = 32768;
-static uint      *d_PartialHistograms;
-
-// Internal memory allocation
-extern "C" void initHistogram64(void)
-{
-    assert(HISTOGRAM64_THREADBLOCK_SIZE % (4 * SHARED_MEMORY_BANKS) == 0);
-    checkCudaErrors(cudaMalloc((void **)&d_PartialHistograms,
-                               MAX_PARTIAL_HISTOGRAM64_COUNT * HISTOGRAM64_BIN_COUNT * sizeof(uint)));
-}
-
-// Internal memory deallocation
-extern "C" void closeHistogram64(void) { checkCudaErrors(cudaFree(d_PartialHistograms)); }
+static uint *d_PartialHistograms;
+static uint  partialHistogramCapacity;
 
 // Round a / b to nearest higher integer value
 inline uint iDivUp(uint a, uint b) { return (a % b != 0) ? (a / b + 1) : (a / b); }
@@ -183,12 +169,33 @@ inline uint iDivUp(uint a, uint b) { return (a % b != 0) ? (a / b + 1) : (a / b)
 // Snap a to nearest lower multiple of b
 inline uint iSnapDown(uint a, uint b) { return a - a % b; }
 
+// A byte counter can hold at most 255 samples, rounded down to whole data_t reads.
+static uint histogram64BlockCount(uint byteCount)
+{
+    return iDivUp(byteCount, HISTOGRAM64_THREADBLOCK_SIZE * iSnapDown(255, sizeof(data_t)));
+}
+
+// Allocate one partial histogram per block before the timed loop.
+extern "C" void initHistogram64(uint byteCount)
+{
+    assert(HISTOGRAM64_THREADBLOCK_SIZE % (4 * SHARED_MEMORY_BANKS) == 0);
+    partialHistogramCapacity = histogram64BlockCount(byteCount);
+    checkCudaErrors(
+        cudaMalloc((void **)&d_PartialHistograms, partialHistogramCapacity * HISTOGRAM64_BIN_COUNT * sizeof(uint)));
+}
+
+// Internal memory deallocation
+extern "C" void closeHistogram64(void) { checkCudaErrors(cudaFree(d_PartialHistograms)); }
+
 extern "C" void histogram64(uint *d_Histogram, void *d_Data, uint byteCount)
 {
-    const uint histogramCount = iDivUp(byteCount, HISTOGRAM64_THREADBLOCK_SIZE * iSnapDown(255, sizeof(data_t)));
+    const uint histogramCount = histogram64BlockCount(byteCount);
 
     assert(byteCount % sizeof(data_t) == 0);
-    assert(histogramCount <= MAX_PARTIAL_HISTOGRAM64_COUNT);
+    if (histogramCount > partialHistogramCapacity) {
+        fprintf(stderr, "histogram64 input exceeds the capacity allocated by initHistogram64\n");
+        exit(EXIT_FAILURE);
+    }
 
     histogram64Kernel<<<histogramCount, HISTOGRAM64_THREADBLOCK_SIZE>>>(
         d_PartialHistograms, (data_t *)d_Data, byteCount / sizeof(data_t));

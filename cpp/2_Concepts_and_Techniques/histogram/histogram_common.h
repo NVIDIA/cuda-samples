@@ -72,7 +72,7 @@ extern "C" void histogram256CPU(uint *h_Histogram, void *h_Data, uint byteCount)
 ////////////////////////////////////////////////////////////////////////////////
 // GPU histogram
 ////////////////////////////////////////////////////////////////////////////////
-extern "C" void initHistogram64(void);
+extern "C" void initHistogram64(uint byteCount);
 extern "C" void initHistogram256(void);
 extern "C" void closeHistogram64(void);
 extern "C" void closeHistogram256(void);

@@ -102,7 +102,7 @@ int main(int argc, char **argv)
 
     {
         printf("Starting up 64-bin histogram...\n\n");
-        initHistogram64();
+        initHistogram64(byteCount);
 
         printf("Running 64-bin GPU histogram for %u bytes (%u runs)...\n\n", byteCount, numRuns);
 
