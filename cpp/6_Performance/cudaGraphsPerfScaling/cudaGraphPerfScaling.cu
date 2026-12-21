@@ -289,12 +289,12 @@ void usage()
 {
     printf("programName [outputFmt] [numTrials] [length] [width] [pattern] [stride] [maxLength] \n");
     printf("\toutputFmt - program output, default=3 (see below)\n");
-    printf("\tnumTrials (per length)\n");
+    printf("\tnumTrials - positive number of trials per length\n");
     printf("\tstarting length of the topology\n");
     printf("\twidth - width of the graph topology\n");
     printf("\tpattern - Structure of graph, default=0 (see below)\n");
-    printf("\tstride - how to grow the length between each set of trials \n");
-    printf("\tmaxLength - maximum lenght to try \n");
+    printf("\tstride - positive length increment between sets of trials\n");
+    printf("\tmaxLength - maximum length to try\n");
     printf("\n");
     printf("outputFmt can be:\n");
     printf("\t0: this help message\n");
@@ -340,9 +340,14 @@ int main(int argc, char **argv)
         printf("printing average and all samples doesn't make sense\n");
     }
 
-    if (length == 0 || width == 0 || outputFmt == 0 || outputFmt > 5 || pattern > 1) {
+    if (outputFmt == 0 || outputFmt > 5 || pattern > 1) {
         usage();
         return 0;
+    }
+
+    if (numTrials <= 0 || length <= 0 || width <= 0 || stride <= 0) {
+        fprintf(stderr, "numTrials, length, width and stride must be positive.\n");
+        return 1;
     }
 
     bool singleEntry = (pattern == 1);
@@ -428,6 +433,10 @@ int main(int argc, char **argv)
             printf("\r\n");
         }
 
+        // Stop before the next increment can overflow.
+        if (stride > maxLength - length) {
+            break;
+        }
         length += stride;
     }
 
