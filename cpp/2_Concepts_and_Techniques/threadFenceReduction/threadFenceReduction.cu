@@ -51,7 +51,7 @@
   "--shmoo":         Test performance for 1 to 32M elements with each of the
                      7 different kernels
   "--n=<N>":         Specify the number of elements to reduce (default 1048576)
-  "--threads=<N>":   Specify the number of threads per block (default 128)
+  "--threads=<N>":   Maximum threads per block, a power of two up to 1024 (default 128)
   "--maxblocks=<N>": Specify the maximum number of thread blocks to launch
                      (kernel 6 only, default 64)
   "--cpufinal":      Read back the per-block results and do final sum of block
@@ -387,6 +387,10 @@ bool runTest(int argc, char **argv)
 
     if (checkCmdLineFlag(argc, (const char **)argv, "threads")) {
         maxThreads = getCmdLineArgumentInt(argc, (const char **)argv, "threads");
+        if (maxThreads <= 0 || maxThreads > 1024 || !isPow2(maxThreads)) {
+            fprintf(stderr, "--threads must be a power of two between 1 and 1024\n");
+            return false;
+        }
     }
 
     if (checkCmdLineFlag(argc, (const char **)argv, "maxblocks")) {

@@ -53,11 +53,12 @@ namespace cg = cooperative_groups;
 template <unsigned int blockSize>
 __device__ void reduceBlock(volatile float *sdata, float mySum, const unsigned int tid, cg::thread_block cta)
 {
-    cg::thread_block_tile<32> tile32 = cg::tiled_partition<32>(cta);
-    sdata[tid]                       = mySum;
-    cg::sync(tile32);
+    // A final pass may launch fewer than 32 threads. Keep the tile within the block.
+    constexpr int VEC  = blockSize < 32 ? blockSize : 32;
+    auto          tile = cg::tiled_partition<VEC>(cta);
+    sdata[tid]         = mySum;
+    cg::sync(tile);
 
-    const int VEC = 32;
     const int vid = tid & (VEC - 1);
 
     float beta = mySum;
@@ -69,7 +70,7 @@ __device__ void reduceBlock(volatile float *sdata, float mySum, const unsigned i
             beta += temp;
             sdata[tid] = beta;
         }
-        cg::sync(tile32);
+        cg::sync(tile);
     }
     cg::sync(cta);
 
@@ -216,9 +217,13 @@ extern "C" void reduce(int size, int threads, int blocks, float *d_idata, float 
     dim3 dimGrid(blocks, 1, 1);
     int  smemSize = (threads <= 32) ? 2 * threads * sizeof(float) : threads * sizeof(float);
 
-    // choose which of the optimized versions of reduction to launch
-    if (isPow2(size)) {
+    // Skip the bounds check only when every thread can read a pair.
+    if (isPow2(size) && size >= 2 * threads) {
         switch (threads) {
+        case 1024:
+            reduceMultiPass<1024, true><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
+            break;
+
         case 512:
             reduceMultiPass<512, true><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
             break;
@@ -262,6 +267,10 @@ extern "C" void reduce(int size, int threads, int blocks, float *d_idata, float 
     }
     else {
         switch (threads) {
+        case 1024:
+            reduceMultiPass<1024, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
+            break;
+
         case 512:
             reduceMultiPass<512, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
             break;
@@ -311,9 +320,13 @@ extern "C" void reduceSinglePass(int size, int threads, int blocks, float *d_ida
     dim3 dimGrid(blocks, 1, 1);
     int  smemSize = threads * sizeof(float);
 
-    // choose which of the optimized versions of reduction to launch
-    if (isPow2(size)) {
+    // Skip the bounds check only when every thread can read a pair.
+    if (isPow2(size) && size >= 2 * threads) {
         switch (threads) {
+        case 1024:
+            reduceSinglePass<1024, true><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
+            break;
+
         case 512:
             reduceSinglePass<512, true><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
             break;
@@ -357,6 +370,10 @@ extern "C" void reduceSinglePass(int size, int threads, int blocks, float *d_ida
     }
     else {
         switch (threads) {
+        case 1024:
+            reduceSinglePass<1024, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
+            break;
+
         case 512:
             reduceSinglePass<512, false><<<dimGrid, dimBlock, smemSize>>>(d_idata, d_odata, size);
             break;
