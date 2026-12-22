@@ -223,7 +223,7 @@ extern "C" uint factorRadix2(uint *log2L, uint L)
         return 0;
     }
     else {
-        for (*log2L = 0; (L & 1) == 0; L >>= 1, *log2L++)
+        for (*log2L = 0; (L & 1) == 0; L >>= 1, (*log2L)++)
             ;
 
         return L;
