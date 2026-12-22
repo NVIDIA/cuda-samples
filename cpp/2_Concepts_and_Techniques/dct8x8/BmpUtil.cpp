@@ -437,7 +437,7 @@ void DumpBlock(byte *Plane, int Stride, char *Fname)
 */
 float CalculateMSE(byte *Img1, byte *Img2, int Stride, ROI Size)
 {
-    uint32 Acc = 0;
+    unsigned long long Acc = 0;
 
     for (int i = 0; i < Size.height; i++) {
         for (int j = 0; j < Size.width; j++) {
