@@ -39,7 +39,7 @@
 
 // System includes
 #include <assert.h>
-#include <climits>
+#include <stdint.h>
 #include <stdio.h>
 
 // CUDA runtime
@@ -130,12 +130,9 @@ int streamOrderedAllocationPostSync(const int dev, const int nelem, const float 
     checkCudaErrors(cudaEventCreate(&end));
 
     checkCudaErrors(cudaDeviceGetDefaultMemPool(&memPool, dev));
-    uint64_t thresholdVal = ULONG_MAX;
-    // set high release threshold on the default pool so that cudaFreeAsync will
-    // not actually release memory to the system. By default, the release
-    // threshold for a memory pool is set to zero. This implies that the CUDA
-    // driver is allowed to release a memory chunk back to the system as long as
-    // it does not contain any active suballocations.
+    // The default release threshold is zero. Use the full 64-bit maximum so
+    // the pool can retain freed memory across the synchronization in each iteration.
+    uint64_t thresholdVal = UINT64_MAX;
     checkCudaErrors(cudaMemPoolSetAttribute(memPool, cudaMemPoolAttrReleaseThreshold, (void *)&thresholdVal));
 
     // Record the start event
@@ -182,6 +179,8 @@ int streamOrderedAllocationPostSync(const int dev, const int nelem, const float 
     if (errorNorm / refNorm < 1.e-6f)
         printf("streamOrderedAllocationPostSync PASSED\n");
 
+    checkCudaErrors(cudaEventDestroy(start));
+    checkCudaErrors(cudaEventDestroy(end));
     checkCudaErrors(cudaStreamDestroy(stream));
 
     return errorNorm / refNorm < 1.e-6f ? EXIT_SUCCESS : EXIT_FAILURE;
