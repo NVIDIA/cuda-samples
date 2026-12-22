@@ -35,7 +35,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 // includes, project
 #include <helper_cuda.h>
@@ -224,16 +223,12 @@ void getItersTiming(int argc, char **argv, unsigned int &iters_timing)
 //! @param  filename  filename of result file, updated if user specified
 //!                   filename
 ////////////////////////////////////////////////////////////////////////////////
-void getResultFilename(int argc, char **argv, char *&filename)
+void getResultFilename(int argc, char **argv, const char *&filename)
 {
     char *temp = NULL;
-    getCmdLineArgumentString(argc, (const char **)argv, "filename-result", &temp);
-
-    if (NULL != temp) {
-        filename = (char *)malloc(sizeof(char) * strlen(temp));
-        strcpy(filename, temp);
-
-        free(temp);
+    if (getCmdLineArgumentString(argc, (const char **)argv, "filename-result", &temp)) {
+        // The argument points into argv and remains valid throughout runTest.
+        filename = temp;
     }
 
     printf("Result filename: '%s'\n", filename);
@@ -260,7 +255,7 @@ bool runTest(int argc, char **argv)
     // desired precision of eigenvalues
     float        precision    = 0.00001f;
     unsigned int iters_timing = 100;
-    char        *result_file  = (char *)"eigenvalues.dat";
+    const char  *result_file  = "eigenvalues.dat";
 
     // check if there is a command line request for the matrix size
     getMatrixSize(argc, argv, mat_size, user_defined);
