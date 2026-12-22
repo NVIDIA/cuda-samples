@@ -424,8 +424,8 @@ extern "C" double boxFilter(float              *d_temp,
 
     for (int i = 0; i < iterations; i++) {
         sdkResetTimer(&timer);
-        // use texture for horizontal pass
-        if (iterations > 1) {
+        // Only later passes have a previous result in d_tempArray.
+        if (i > 0) {
             d_boxfilter_x_tex<<<height / nthreads, nthreads, 0>>>(d_temp, width, height, radius, texTempArray);
         }
         else {
@@ -438,8 +438,8 @@ extern "C" double boxFilter(float              *d_temp,
         checkCudaErrors(cudaDeviceSynchronize());
         dKernelTime += sdkGetTimerValue(&timer);
 
-        if (iterations > 1) {
-            // copy result back from global memory to array
+        if (i + 1 < iterations) {
+            // Prepare the texture input for the next pass.
             checkCudaErrors(cudaMemcpy2DToArray(d_tempArray,
                                                 0,
                                                 0,
@@ -473,8 +473,8 @@ extern "C" double boxFilterRGBA(unsigned int       *d_temp,
         checkCudaErrors(cudaDeviceSynchronize());
         sdkResetTimer(&timer);
 
-        // use texture for horizontal pass
-        if (iterations > 1) {
+        // Only later passes have a previous result in d_tempArray.
+        if (i > 0) {
             d_boxfilter_rgba_x<<<height / nthreads, nthreads, 0>>>(d_temp, width, height, radius, rgbaTexTempArray);
         }
         else {
@@ -487,8 +487,8 @@ extern "C" double boxFilterRGBA(unsigned int       *d_temp,
         checkCudaErrors(cudaDeviceSynchronize());
         dKernelTime += sdkGetTimerValue(&timer);
 
-        if (iterations > 1) {
-            // copy result back from global memory to array
+        if (i + 1 < iterations) {
+            // Prepare the texture input for the next pass.
             checkCudaErrors(cudaMemcpy2DToArray(d_tempArray,
                                                 0,
                                                 0,
