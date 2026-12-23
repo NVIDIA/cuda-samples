@@ -94,8 +94,7 @@ int parseCmdLine(int argc, char *argv[], TestArgs *args)
             verbose = 1;
         }
         else if (strcmp(argv[i], "-socket") == 0) {
-            if (++i >= argc || argv[i][0] == '\0'
-                || strlen(argv[i]) >= sizeof(sockaddr_un::sun_path)) {
+            if (++i >= argc || argv[i][0] == '\0' || strlen(argv[i]) >= sizeof(sockaddr_un::sun_path)) {
                 printf("Invalid producer socket path\n");
                 return -1;
             }
@@ -205,8 +204,14 @@ void launchProducer(TestArgs *args)
     char argsProducer[1024];
     char str[256];
 
-    snprintf(argsProducer, sizeof(argsProducer),
-             "./EGLStream_CUDA_CrossGPU -proctype prod -socket %s ", args->socketPath);
+    // Both processes must agree on the number of frames and the size of each frame.
+    snprintf(argsProducer,
+             sizeof(argsProducer),
+             "./EGLStream_CUDA_CrossGPU -proctype prod -socket %s -n %d -width %d -height %d ",
+             args->socketPath,
+             NUMTRIALS,
+             WIDTH,
+             HEIGHT);
 
     if (isCrossDevice) {
         sprintf(str, "-crossdev ");
