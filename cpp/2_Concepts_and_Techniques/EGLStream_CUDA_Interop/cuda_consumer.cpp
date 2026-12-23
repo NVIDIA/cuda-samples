@@ -211,15 +211,6 @@ CUresult cudaConsumerTest(test_cuda_consumer_s *data, const char *fileName)
             if (check_result == -1) {
                 rewind(file_p);
                 check_result = checkbuf(file_p, pInFile2);
-                if (check_result == -1) {
-                    printf("Frame received does not match any valid image: FAILED\n");
-                }
-                else {
-                    printf("Frame check Passed\n");
-                }
-            }
-            else {
-                printf("Frame check Passed\n");
             }
             if (pCudaCopyMem) {
                 free(pCudaCopyMem);
@@ -230,6 +221,12 @@ CUresult cudaConsumerTest(test_cuda_consumer_s *data, const char *fileName)
                 printf("cuEGLStreamConsumerReleaseFrame failed with cuStatus = %d\n", cuStatus);
                 goto done;
             }
+            if (check_result == -1) {
+                printf("Frame received does not match any valid image: FAILED\n");
+                cuStatus = CUDA_ERROR_UNKNOWN;
+                goto done;
+            }
+            printf("Frame check Passed\n");
         }
         else {
             printf("cuda AcquireFrame FAILED with  cuStatus=%d\n", cuStatus);
@@ -246,7 +243,7 @@ done:
         fclose(pInFile1);
         pInFile1 = NULL;
     }
-    if (pInFile1) {
+    if (pInFile2) {
         fclose(pInFile2);
         pInFile2 = NULL;
     }
