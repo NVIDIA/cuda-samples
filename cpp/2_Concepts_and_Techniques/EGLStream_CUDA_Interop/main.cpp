@@ -224,9 +224,9 @@ done:
 
     if (curesult == CUDA_SUCCESS) {
         printf("&&&& EGLStream interop test PASSED\n");
+        return EXIT_SUCCESS;
     }
-    else {
-        printf("&&&& EGLStream interop test FAILED\n");
-    }
-    return 0;
+
+    printf("&&&& EGLStream interop test FAILED\n");
+    return EXIT_FAILURE;
 }
