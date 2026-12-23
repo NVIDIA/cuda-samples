@@ -103,7 +103,7 @@ void simpleIfGraph(void)
     cParams.conditional.handle  = handle;
     cParams.conditional.type    = cudaGraphCondTypeIf;
     cParams.conditional.size    = 1;
-    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 0, &cParams));
+    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 1, &cParams));
 
     cudaGraph_t bodyGraph = cParams.conditional.phGraph_out[0];
 
@@ -388,7 +388,7 @@ void simpleIfElseGraph(void)
     cParams.conditional.handle  = handle;
     cParams.conditional.type    = cudaGraphCondTypeIf;
     cParams.conditional.size    = 2; // Set size to 2 to indicate an ELSE graph will be used
-    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 0, &cParams));
+    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 1, &cParams));
 
     cudaGraph_t bodyGraph = cParams.conditional.phGraph_out[0];
 
@@ -492,7 +492,7 @@ void simpleSwitchGraph(void)
     cParams.conditional.handle  = handle;
     cParams.conditional.type    = cudaGraphCondTypeSwitch;
     cParams.conditional.size    = 4;
-    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 0, &cParams));
+    checkCudaErrors(cudaGraphAddNode(&conditionalNode, graph, &kernelNode, NULL, 1, &cParams));
 
     // Populate the four graph bodies within the SWITCH conditional graph
     cudaGraphNode_t bodyNode;
