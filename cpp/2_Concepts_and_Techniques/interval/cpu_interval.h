@@ -37,6 +37,7 @@
 #endif
 
 #include <boost/numeric/interval.hpp>
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -271,40 +272,31 @@ typedef Ibase I_CPU;
 bool checkAgainstHost(int *h_nresults, int *h_nresults_cpu, I_CPU *h_result, I_CPU *h_result_cpu)
 {
     std::cout << "\nCheck against Host computation...\n\n";
-    int success  = 1;
-    int success1 = 1;
-    int success2 = 1;
 
-    if (h_nresults_cpu[0] == h_nresults[0]) {
-        for (int i = 0; i != h_nresults[0]; ++i) {
-            TYPE diff1 = abs(h_result[THREADS * i + 0].lower() - h_result_cpu[THREADS * i + 0].lower());
-            TYPE diff2 = abs(h_result[THREADS * i + 0].upper() - h_result_cpu[THREADS * i + 0].upper());
+    auto matches = [](const I_CPU &a, const I_CPU &b) {
+        return std::abs(a.lower() - b.lower()) <= 1.0e-6f && std::abs(a.upper() - b.upper()) <= 1.0e-6f;
+    };
 
-            if ((diff1 > 1.0e-6f) || (diff2 > 1.0e-6f)) {
-                success1 = 0;
-                break;
-            }
+    for (int tid = 0; tid < THREADS; ++tid) {
+        const int count = h_nresults[tid];
+        if (count < 0 || count > DEPTH_RESULT || count != h_nresults_cpu[tid]) {
+            return false;
         }
 
-        // in case the two intervals are reversed
-        for (int i = 0; i != h_nresults[0]; ++i) {
-            TYPE diff1 =
-                abs(h_result[THREADS * i + 0].lower() - h_result_cpu[THREADS * (h_nresults[0] - i - 1) + 0].lower());
-            TYPE diff2 =
-                abs(h_result[THREADS * i + 0].upper() - h_result_cpu[THREADS * (h_nresults[0] - i - 1) + 0].upper());
-
-            if ((diff1 > 1.0e-6f) || (diff2 > 1.0e-6f)) {
-                success2 = 0;
-                break;
+        // Each equation occupies one column. The solvers may visit its intervals in reverse order.
+        bool forward = true;
+        bool reverse = true;
+        for (int i = 0; i < count; ++i) {
+            const int index = THREADS * i + tid;
+            forward         = forward && matches(h_result[index], h_result_cpu[index]);
+            reverse         = reverse && matches(h_result[index], h_result_cpu[THREADS * (count - 1 - i) + tid]);
+            if (!forward && !reverse) {
+                return false;
             }
         }
-
-        success = success1 || success2;
     }
-    else
-        success = 0;
 
-    return (bool)success;
+    return true;
 }
 
 #endif
