@@ -127,7 +127,7 @@ int main(int argc, char *argv[])
     float time;
     CHECKED_CALL(cudaEventElapsedTime(&time, start, stop));
     std::cout << "Number of equations solved: " << THREADS << "\n";
-    std::cout << "Time per equation: " << 1000000.0f * (time / (float)(THREADS)) / NUM_RUNS << " us\n";
+    std::cout << "Time per equation: " << 1000.0f * time / (THREADS * NUM_RUNS) << " us\n";
 
     CHECKED_CALL(cudaEventDestroy(start));
     CHECKED_CALL(cudaEventDestroy(stop));
