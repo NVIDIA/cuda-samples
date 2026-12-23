@@ -163,8 +163,8 @@ __global__ void NLM2diag(TColor *dst, int imageW, int imageH, float Noise, float
         // Find color distance from current texel to the center of NLM window
         float weight = 0;
 
-        for (float n = -NLM_BLOCK_RADIUS; n <= NLM_BLOCK_RADIUS + 1; n++)
-            for (float m = -NLM_BLOCK_RADIUS; m <= NLM_BLOCK_RADIUS + 1; m++)
+        for (float n = -NLM_BLOCK_RADIUS; n <= NLM_BLOCK_RADIUS; n++)
+            for (float m = -NLM_BLOCK_RADIUS; m <= NLM_BLOCK_RADIUS; m++)
                 weight += vecLen(tex2D<float4>(texImage, cx + m, cy + n), tex2D<float4>(texImage, x + m, y + n));
 
         // Geometric distance from current texel to the center of NLM window
