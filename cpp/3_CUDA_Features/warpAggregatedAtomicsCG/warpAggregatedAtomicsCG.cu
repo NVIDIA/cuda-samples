@@ -131,20 +131,22 @@ int mapIndicesToBuckets(int *h_srcArr, int *d_srcArr, int numOfBuckets)
         cpuBucketCounters[h_srcArr[i]]++;
     }
 
-    bool allMatch   = true;
-    int  finalElems = 0;
+    bool allMatch = true;
     for (int i = 0; i < numOfBuckets; i++) {
-        finalElems += (h_bucketCounters[i] - i * NUM_ELEMS);
-        if (cpuBucketCounters[i] != (h_bucketCounters[i] - i * NUM_ELEMS)) {
+        const int gpuCount = h_bucketCounters[i] - i * NUM_ELEMS;
+        if (cpuBucketCounters[i] != gpuCount) {
+            printf("Bucket %d count mismatch: CPU %d, GPU %d\n", i, cpuBucketCounters[i], gpuCount);
             allMatch = false;
             break;
         }
     }
 
-    if (!allMatch && finalElems != NUM_ELEMS) {
-        return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
+    delete[] cpuBucketCounters;
+    delete[] h_bucketCounters;
+    checkCudaErrors(cudaFree(d_indicesBuckets));
+    checkCudaErrors(cudaFree(d_bucketCounters));
+
+    return allMatch ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 // Warp-aggregated atomic Max in multi bucket
@@ -216,8 +218,7 @@ int calculateMaxInBuckets(int *h_srcArr, int *d_srcArr, int numOfBuckets)
         }
     }
 
-    bool allMatch   = true;
-    int  finalElems = 0;
+    bool allMatch = true;
     for (int i = 0; i < numOfBuckets; i++) {
         if (cpuBucketsMax[i] != h_bucketsMax[i]) {
             allMatch = false;
@@ -235,11 +236,7 @@ int calculateMaxInBuckets(int *h_srcArr, int *d_srcArr, int numOfBuckets)
     checkCudaErrors(cudaFree(d_valueInBuckets));
     checkCudaErrors(cudaFree(d_bucketsMax));
 
-    if (!allMatch && finalElems != NUM_ELEMS) {
-        return EXIT_FAILURE;
-    }
-
-    return EXIT_SUCCESS;
+    return allMatch ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int main(int argc, char **argv)
@@ -298,11 +295,9 @@ int main(int argc, char **argv)
         calculateMaxInBucketsStatus = calculateMaxInBuckets(data_to_filter, d_data_to_filter, numOfBuckets);
     }
 
-    printf("\nWarp Aggregated Atomics %s \n",
-           (host_flt_count == nres) && (mapIndicesToBucketsStatus == EXIT_SUCCESS)
-                   && (calculateMaxInBucketsStatus == EXIT_SUCCESS)
-               ? "PASSED"
-               : "FAILED");
+    const bool passed = (host_flt_count == nres) && (mapIndicesToBucketsStatus == EXIT_SUCCESS)
+                     && (calculateMaxInBucketsStatus == EXIT_SUCCESS);
+    printf("\nWarp Aggregated Atomics %s\n", passed ? "PASSED" : "FAILED");
 
     checkCudaErrors(cudaFree(d_data_to_filter));
     checkCudaErrors(cudaFree(d_filtered_data));
@@ -310,4 +305,6 @@ int main(int argc, char **argv)
     free(data_to_filter);
     free(filtered_data);
     free(host_filtered_data);
+
+    return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
