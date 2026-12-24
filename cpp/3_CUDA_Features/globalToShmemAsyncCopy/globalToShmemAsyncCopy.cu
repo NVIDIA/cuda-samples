@@ -457,7 +457,7 @@ __global__ void MatrixMulAsyncCopyMultiStage(float *__restrict__ C,
         // Load the matrices from device memory to shared memory; each thread loads
         // one element of each matrix
 
-        for (; aStage <= a + aStep * maxPipelineStages; aStage += aStep, bStage += bStep, ++iStage) {
+        for (; aStage < a + aStep * maxPipelineStages; aStage += aStep, bStage += bStep, ++iStage) {
             if (aStage <= aEnd) {
                 // Rotating buffer
                 const int j = iStage % maxPipelineStages;
@@ -487,8 +487,10 @@ __global__ void MatrixMulAsyncCopyMultiStage(float *__restrict__ C,
         }
 
         pipe.consumer_release();
-        // Don't have to synchronize because maxPipelineStages is greater than one
-        // therefore next iteration is loading to a different buffer.
+        // The next prefetch reuses this tile. Wait for all warps to finish reading it.
+        if (aStage <= aEnd) {
+            __syncthreads();
+        }
     }
 
     // Write the block sub-matrix to device memory;
