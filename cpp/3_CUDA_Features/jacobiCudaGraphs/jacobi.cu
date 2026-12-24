@@ -98,9 +98,10 @@ JacobiMethod(const float *A, const double *b, const float conv_threshold, double
 
     cg::sync(cta);
 
+    // The whole block must participate in partitioning. Only the first tile reduces the row updates.
+    cg::thread_block_tile<ROWS_PER_CTA> tile8 = cg::tiled_partition<ROWS_PER_CTA>(cta);
     if (threadIdx.x < ROWS_PER_CTA) {
-        cg::thread_block_tile<ROWS_PER_CTA> tile8    = cg::tiled_partition<ROWS_PER_CTA>(cta);
-        double                              temp_sum = 0.0;
+        double temp_sum = 0.0;
 
         int k = threadIdx.x;
 
