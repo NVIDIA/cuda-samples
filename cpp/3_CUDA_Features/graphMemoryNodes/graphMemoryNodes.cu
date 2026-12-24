@@ -91,7 +91,7 @@ void prepareHostArrays(negSquareArrays *hostArrays)
     size_t bytes            = hostArrays->numElements * sizeof(float);
 
     size_t numBlocks = hostArrays->numElements / (size_t)THREADS_PER_BLOCK;
-    if ((numBlocks % (size_t)THREADS_PER_BLOCK) != 0) {
+    if ((hostArrays->numElements % (size_t)THREADS_PER_BLOCK) != 0) {
         numBlocks++;
     }
 
@@ -392,6 +392,7 @@ void prepareRefArrays(negSquareArrays *hostArrays, negSquareArrays *deviceRefArr
         cudaMemcpy(deviceRefArrays->negSquare, hostArrays->negSquare, hostArrays->bytes, cudaMemcpyHostToDevice));
 
     checkCudaErrors(cudaMallocManaged((void **)foundValidationFailure, sizeof(bool)));
+    **foundValidationFailure = false;
 }
 
 int checkValidationFailure(bool *foundValidationFailure)
@@ -481,7 +482,7 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaStreamSynchronize(stream));
     printf("Validating negateSquares in a stream...\n");
     validateHost(&hostArrays, foundValidationFailure);
-    checkValidationFailure(foundValidationFailure);
+    int result = checkValidationFailure(foundValidationFailure);
     resetOutputArrays(&hostArrays);
 
     printf("Running negateSquares in a stream-captured graph.\n");
@@ -490,7 +491,7 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaStreamSynchronize(stream));
     printf("Validating negateSquares in a stream-captured graph...\n");
     validateHost(&hostArrays, foundValidationFailure);
-    checkValidationFailure(foundValidationFailure);
+    result |= checkValidationFailure(foundValidationFailure);
     resetOutputArrays(&hostArrays);
 
     printf("Running negateSquares in an explicitly constructed graph.\n");
@@ -499,7 +500,7 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaStreamSynchronize(stream));
     printf("Validating negateSquares in an explicitly constructed graph...\n");
     validateHost(&hostArrays, foundValidationFailure);
-    checkValidationFailure(foundValidationFailure);
+    result |= checkValidationFailure(foundValidationFailure);
     resetOutputArrays(&hostArrays);
 
     // Each of the three examples below free d_negSquare outside the graph. As
@@ -518,7 +519,7 @@ int main(int argc, char **argv)
     printf("Validating negateSquares with d_negSquare freed outside the "
            "stream...\n");
     validateHost(&hostArrays, foundValidationFailure);
-    checkValidationFailure(foundValidationFailure);
+    result |= checkValidationFailure(foundValidationFailure);
     resetOutputArrays(&hostArrays);
 
     printf("Running negateSquares with d_negSquare freed outside the graph.\n");
@@ -528,7 +529,7 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaFreeAsync(d_negSquare, stream));
     checkCudaErrors(cudaStreamSynchronize(stream));
     printf("Validating negateSquares with d_negSquare freed outside the graph...\n");
-    checkValidationFailure(foundValidationFailure);
+    result |= checkValidationFailure(foundValidationFailure);
     resetOutputArrays(&hostArrays);
 
     printf("Running negateSquares with d_negSquare freed in a different graph.\n");
@@ -540,7 +541,7 @@ int main(int argc, char **argv)
     checkCudaErrors(cudaStreamSynchronize(stream));
     printf("Validating negateSquares with d_negSquare freed in a different "
            "graph...\n");
-    checkValidationFailure(foundValidationFailure);
+    result |= checkValidationFailure(foundValidationFailure);
 
     printf("Cleaning up sample.\n");
     checkCudaErrors(cudaGraphExecDestroy(graphExec));
@@ -552,4 +553,5 @@ int main(int argc, char **argv)
     free(hostArrays.square);
     free(hostArrays.negSquare);
     printf("Cleanup complete. Exiting sample.\n");
+    return result;
 }
