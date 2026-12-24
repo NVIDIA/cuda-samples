@@ -615,8 +615,8 @@ __global__ void simple_wmma_bf16gemm(__nv_bfloat16 *a,
         int aCol = i;
         int aRow = warpM * M;
 
-        int bCol = i;
-        int bRow = warpN * N;
+        int bRow = i;
+        int bCol = warpN * N;
 
         // Bounds checking
         if (aRow < m_ld && aCol < k_ld && bRow < k_ld && bCol < n_ld) {
