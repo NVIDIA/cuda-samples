@@ -274,7 +274,7 @@ __global__ void MatrixMulAsyncCopyLargeChunkAWBarrier(float *__restrict__ C,
     // store the sub-matrix of B
     __shared__ alignas(alignof(float4)) float Bs[BLOCK_SIZE][BLOCK_SIZE];
 
-    if (threadIdx.x == 0) {
+    if (threadIdx.x == 0 && threadIdx.y == 0) {
         init(&bar, blockDim.x * blockDim.y);
     }
     __syncthreads();
@@ -309,7 +309,7 @@ __global__ void MatrixMulAsyncCopyLargeChunkAWBarrier(float *__restrict__ C,
             float4 *const       A4s = reinterpret_cast<float4 *>(&As[threadIdx.y][t4x]);
             float4 *const       B4s = reinterpret_cast<float4 *>(&Bs[threadIdx.y][t4x]);
             const float4 *const A4  = reinterpret_cast<const float4 *>(&A[a + wA * threadIdx.y + t4x]);
-            const float4 *const B4  = reinterpret_cast<const float4 *>(&B[a + wA * threadIdx.y + t4x]);
+            const float4 *const B4  = reinterpret_cast<const float4 *>(&B[b + wB * threadIdx.y + t4x]);
 
             cuda::memcpy_async(A4s, A4, sizeof(float4), bar);
             cuda::memcpy_async(B4s, B4, sizeof(float4), bar);
@@ -706,7 +706,7 @@ template <int BLOCK_SIZE> __global__ void MatrixMulNaiveLargeChunk(float *C, flo
             float4 *const       A4s = reinterpret_cast<float4 *>(&As[threadIdx.y][t4x]);
             float4 *const       B4s = reinterpret_cast<float4 *>(&Bs[threadIdx.y][t4x]);
             const float4 *const A4  = reinterpret_cast<float4 *>(&A[a + wA * threadIdx.y + t4x]);
-            const float4 *const B4  = reinterpret_cast<float4 *>(&B[a + wA * threadIdx.y + t4x]);
+            const float4 *const B4  = reinterpret_cast<float4 *>(&B[b + wB * threadIdx.y + t4x]);
             *A4s                    = *A4;
             *B4s                    = *B4;
         }
