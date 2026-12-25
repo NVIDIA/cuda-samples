@@ -39,7 +39,9 @@ class RunSelectionTests(unittest.TestCase):
             self.assertEqual(return_code, 0)
             commands = [call.args[0] for call in launch.call_args_list]
             self.assertIn(f"Ran {len(commands)} test runs", output.getvalue())
-            return commands
+            # Compare only the executable name so these tests do not depend on
+            # how the runner spells its path (e.g. "sample" or an absolute path).
+            return [[Path(cmd[0]).name] + list(cmd[1:]) for cmd in commands]
 
     def test_all_runs_skipped(self):
         for count in (1, 2):
@@ -57,7 +59,7 @@ class RunSelectionTests(unittest.TestCase):
             {"args": ["--second"]},
         ]}}
         self.assertEqual(self.run_runner(config), [
-            ["./sample", "--first"], ["./sample", "--second"],
+            ["sample", "--first"], ["sample", "--second"],
         ])
 
     def test_executable_skip_overrides_enabled_runs(self):
@@ -65,25 +67,25 @@ class RunSelectionTests(unittest.TestCase):
         self.assertEqual(self.run_runner(config), [])
 
     def test_missing_config_runs_default(self):
-        self.assertEqual(self.run_runner(), [["./sample"]])
+        self.assertEqual(self.run_runner(), [["sample"]])
 
     def test_config_without_run_arguments_runs_default(self):
         for config in ({}, {"sample": {}}, {"sample": {"min_gpus": 1}}):
             with self.subTest(config=config):
-                self.assertEqual(self.run_runner(config), [["./sample"]])
+                self.assertEqual(self.run_runner(config), [["sample"]])
 
     def test_empty_runs_list_does_not_execute(self):
         self.assertEqual(self.run_runner({"sample": {"runs": []}}), [])
 
     def test_enabled_run_without_arguments_executes(self):
         config = {"sample": {"runs": [{"skip": True}, {}]}}
-        self.assertEqual(self.run_runner(config), [["./sample"]])
+        self.assertEqual(self.run_runner(config), [["sample"]])
 
     def test_top_level_arguments_take_precedence_over_runs(self):
         for args in ([], ["--single"]):
             with self.subTest(args=args):
                 config = {"sample": {"args": args, "runs": [{"skip": True}]}}
-                self.assertEqual(self.run_runner(config), [["./sample"] + args])
+                self.assertEqual(self.run_runner(config), [["sample"] + args])
 
     def test_invalid_run_arguments_do_not_create_a_default_run(self):
         config = {"sample": {"runs": [{"args": "--invalid"}]}}
@@ -92,7 +94,7 @@ class RunSelectionTests(unittest.TestCase):
     def test_skipped_sample_does_not_skip_other_executables(self):
         config = {"sample": {"runs": [{"skip": True}]}}
         self.assertEqual(self.run_runner(config, names=("sample", "other")), [
-            ["./other"],
+            ["other"],
         ])
 
 
