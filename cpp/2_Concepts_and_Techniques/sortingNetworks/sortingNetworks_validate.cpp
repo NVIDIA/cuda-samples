@@ -25,9 +25,11 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 #include "sortingNetworks_common.h"
 
@@ -124,10 +126,20 @@ extern "C" int validateValues(uint *resKey, uint *resVal, uint *srcKey, uint bat
 
     printf("...inspecting keys and values array: ");
 
+    // Values are global source indices. Each batch must be a permutation of
+    // its own indices, even when multiple entries have the same key.
+    std::vector<unsigned char> seen(arrayLength);
     for (uint i = 0; i < batchSize; i++, resKey += arrayLength, resVal += arrayLength) {
+        std::fill(seen.begin(), seen.end(), 0);
+        const uint first = i * arrayLength;
         for (uint j = 0; j < arrayLength; j++) {
-            if (resKey[j] != srcKey[resVal[j]])
+            const uint index = resVal[j];
+            if (index < first || index - first >= arrayLength || seen[index - first] || resKey[j] != srcKey[index]) {
                 correctFlag = 0;
+            }
+            else {
+                seen[index - first] = 1;
+            }
 
             if ((j < arrayLength - 1) && (resKey[j] == resKey[j + 1]) && (resVal[j] > resVal[j + 1]))
                 stableFlag = 0;
