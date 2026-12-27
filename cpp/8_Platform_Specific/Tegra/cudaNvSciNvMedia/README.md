@@ -4,6 +4,10 @@
 
 This sample demonstrates CUDA-NvMedia interop via NvSciBuf/NvSciSync APIs. Note that this sample only supports cross build from x86_64 to aarch64, aarch64 native build is not supported. For detailed workflow of the sample please check cudaNvSciNvMedia_Readme.pdf in the sample directory.
 
+## Input File
+
+The bundled `teapot.rgba` file is a headerless 1024 x 1024 image with 8-bit interleaved RGBA channels. The dimensions and component order of any replacement input must match `sample.cfg`.
+
 ## Key Concepts
 
 CUDA NvSci Interop, Data Parallel Algorithms, Image Processing
