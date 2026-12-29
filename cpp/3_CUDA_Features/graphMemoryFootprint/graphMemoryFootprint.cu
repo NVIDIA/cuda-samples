@@ -216,7 +216,7 @@ void physicalMemoryReuseSingleStream(size_t bytes, int device)
         for (int j = i + 1; j < NUM_GRAPHS; j++) {
             if (dPtrs[i] == dPtrs[j]) {
                 virtualAddrDiffer = false;
-                printf("Error: Graph exec %d and %d have the same virtual address!\n", i - 1, i);
+                printf("Error: Graph exec %d and %d have the same virtual address!\n", i, j);
             }
         }
         checkCudaErrors(cudaGraphExecDestroy(graphExecs[i]));
@@ -260,7 +260,7 @@ void simultaneousStreams(size_t bytes, int device)
     printMemoryFootprint(device);
 
     printf("\nEach graph launch in a seperate stream grows the memory footprint:\n");
-    for (int i = 1; i < NUM_GRAPHS; i++) {
+    for (int i = 0; i < NUM_GRAPHS; i++) {
         checkCudaErrors(cudaGraphLaunch(graphExecs[i], streams[i]));
         printf("%02d: ", i);
         printMemoryFootprint(device);
