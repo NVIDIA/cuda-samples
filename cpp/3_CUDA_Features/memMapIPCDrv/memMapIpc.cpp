@@ -303,7 +303,11 @@ static void memMapGetDeviceFunction(char **argv)
     checkCudaErrors(cuModuleGetFunction(&_memMapIpc_kernel, cuModule, "memMapIpc_kernel"));
 }
 
-static void childProcess(int devId, int id, char **argv)
+// A mismatch is reported after the last barrier. Earlier failures can leave
+// other children blocked, so the parent must distinguish the two cases.
+static constexpr int verificationFailure = 3;
+
+static int childProcess(int devId, int id, char **argv)
 {
     volatile shmStruct *shm = NULL;
     sharedMemoryInfo    info;
@@ -404,6 +408,7 @@ static void childProcess(int devId, int id, char **argv)
     checkCudaErrors(cuMemcpyDtoHAsync(&verification_buffer[0], d_ptr + (id * DATA_BUF_SIZE), DATA_BUF_SIZE, stream));
     checkCudaErrors(cuStreamSynchronize(stream));
 
+    int result = EXIT_SUCCESS;
     // The contents should have the id of the sibling just after me
     char compareId = (char)((id + 1) % procCount);
     for (unsigned long long j = 0; j < DATA_BUF_SIZE; j++) {
@@ -413,6 +418,7 @@ static void childProcess(int devId, int id, char **argv)
                    j,
                    (int)verification_buffer[j],
                    (int)compareId);
+            result = verificationFailure;
             break;
         }
     }
@@ -428,10 +434,10 @@ static void childProcess(int devId, int id, char **argv)
     // cuMemAddressReserve.
     memMapUnmapAndFreeMemory(d_ptr, procCount * DATA_BUF_SIZE);
 
-    exit(EXIT_SUCCESS);
+    return result;
 }
 
-static void parentProcess(char *app)
+static int parentProcess(char *app)
 {
     int                  devCount, i, nprocesses = 0;
     volatile shmStruct  *shm = NULL;
@@ -595,11 +601,16 @@ static void parentProcess(char *app)
         checkIpcErrors(ipcCloseShareableHandle(shHandles[i]));
     }
 
-    // And wait for them to finish
+    // Finish reaping the children on a mismatch before releasing shared resources.
+    int result = EXIT_SUCCESS;
     for (i = 0; i < processes.size(); i++) {
-        if (waitProcess(&processes[i]) != EXIT_SUCCESS) {
+        const int status = waitProcess(&processes[i]);
+        if (status != EXIT_SUCCESS) {
             printf("Process %d failed!\n", i);
-            exit(EXIT_FAILURE);
+            if (status != verificationFailure) {
+                exit(EXIT_FAILURE);
+            }
+            result = EXIT_FAILURE;
         }
     }
 
@@ -609,6 +620,7 @@ static void parentProcess(char *app)
 
     checkIpcErrors(ipcCloseSocket(ipcParentHandle));
     sharedMemoryClose(&info);
+    return result;
 }
 
 // Host code
@@ -618,12 +630,9 @@ int main(int argc, char **argv)
     checkCudaErrors(cuInit(0));
 
     if (argc == 1) {
-        parentProcess(argv[0]);
+        return parentProcess(argv[0]);
     }
-    else {
-        childProcess(atoi(argv[1]), atoi(argv[2]), argv);
-    }
-    return EXIT_SUCCESS;
+    return childProcess(atoi(argv[1]), atoi(argv[2]), argv);
 }
 
 bool inline findModulePath(const char *module_file, string &module_path, char **argv, string &ptx_source)
