@@ -52,12 +52,12 @@ typedef struct __align__(128) qsortAtomicData_t
 ////////////////////////////////////////////////////////////////////////////////
 typedef struct qsortRingbuf_t
 {
-    volatile unsigned int head;      // Head pointer - we allocate from here
-    volatile unsigned int tail;      // Tail pointer - indicates last still-in-use element
-    volatile unsigned int count;     // Total count allocated
-    volatile unsigned int max;       // Max index allocated
-    unsigned int          stacksize; // Wrap-around size of buffer (must be power of 2)
-    volatile void        *stackbase; // Pointer to the stack we're allocating from
+    unsigned int   head;      // Next index to reserve
+    unsigned int   tail;      // Indices below this boundary can be reused
+    unsigned int   count;     // Number of releases
+    unsigned int   max;       // One past the largest index reported for release
+    unsigned int   stacksize; // Wrap-around size of buffer (must be power of 2)
+    volatile void *stackbase; // Pointer to the stack we're allocating from
 } qsortRingbuf;
 
 // Stack elem count must be power of 2!

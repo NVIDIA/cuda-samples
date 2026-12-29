@@ -41,6 +41,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 #include <cooperative_groups.h>
+#include <cuda/atomic>
 #include <thrust/device_vector.h>
 #include <thrust/random.h>
 
@@ -75,23 +76,23 @@ static __device__ __forceinline__ unsigned int __qsflo(unsigned int word)
 ////////////////////////////////////////////////////////////////////////////////
 template <typename T> static __device__ T *ringbufAlloc(qsortRingbuf *ringbuf)
 {
-    // Wait for there to be space in the ring buffer. We'll retry only a fixed
-    // number of times and then fail, to avoid an out-of-memory deadlock.
-    unsigned int loop = 10000;
+    cuda::atomic_ref<unsigned int, cuda::thread_scope_device> head(ringbuf->head);
+    cuda::atomic_ref<unsigned int, cuda::thread_scope_device> tail(ringbuf->tail);
 
-    while (((ringbuf->head - ringbuf->tail) >= ringbuf->stacksize) && (loop-- > 0))
-        ;
+    // Bound the wait and reserve only the slot whose capacity we checked.
+    // Another allocator may have taken the last free slot in the meantime.
+    for (unsigned int attempt = 0; attempt < 10000; ++attempt) {
+        unsigned int index = head.load(cuda::memory_order_relaxed);
+        if (index - tail.load(cuda::memory_order_acquire) >= ringbuf->stacksize)
+            continue;
+        if (!head.compare_exchange_weak(index, index + 1, cuda::memory_order_relaxed))
+            continue;
 
-    if (loop == 0)
-        return NULL;
-
-    // Note that the element includes a little index book-keeping, for freeing
-    // later.
-    unsigned int index = atomicAdd((unsigned int *)&ringbuf->head, 1);
-    T           *ret   = (T *)(ringbuf->stackbase) + (index & (ringbuf->stacksize - 1));
-    ret->index         = index;
-
-    return ret;
+        T *ret     = (T *)(ringbuf->stackbase) + (index & (ringbuf->stacksize - 1));
+        ret->index = index;
+        return ret;
+    }
+    return NULL;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -105,17 +106,19 @@ template <typename T> static __device__ T *ringbufAlloc(qsortRingbuf *ringbuf)
 ////////////////////////////////////////////////////////////////////////////////
 template <typename T> static __device__ void ringbufFree(qsortRingbuf *ringbuf, T *data)
 {
-    unsigned int index = data->index; // Non-wrapped index to free
-    unsigned int count = atomicAdd((unsigned int *)&(ringbuf->count), 1) + 1;
-    unsigned int max   = atomicMax((unsigned int *)&(ringbuf->max), index + 1);
+    cuda::atomic_ref<unsigned int, cuda::thread_scope_device> max(ringbuf->max);
+    cuda::atomic_ref<unsigned int, cuda::thread_scope_device> count(ringbuf->count);
+    cuda::atomic_ref<unsigned int, cuda::thread_scope_device> tail(ringbuf->tail);
 
-    // Update the tail if need be. Note we update "max" to be the new value in
-    // ringbuf->max
-    if (max < (index + 1))
-        max = index + 1;
+    // Publish the index before counting this release. The acquire/release
+    // chain on count makes all previously counted indices visible below.
+    max.fetch_max(data->index + 1, cuda::memory_order_relaxed);
+    const unsigned int released = count.fetch_add(1, cuda::memory_order_acq_rel) + 1;
 
-    if (max == count)
-        atomicMax((unsigned int *)&(ringbuf->tail), count);
+    // If the highest released index is released - 1, there are no holes
+    // in the prefix. A later release may already have advanced the tail.
+    if (max.load(cuda::memory_order_relaxed) == released)
+        tail.fetch_max(released, cuda::memory_order_release);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -140,13 +143,13 @@ template <typename T> static __device__ void ringbufFree(qsortRingbuf *ringbuf, 
 // __launch_bounds__ caps registers to the launch block size so -G (device-debug) builds stay
 // within the per-block register limit (big register usage under -G overflows it on Blackwell sm_110+).
 __launch_bounds__(QSORT_BLOCKSIZE) __global__ void qsort_warp(unsigned        *indata,
-                           unsigned        *outdata,
-                           unsigned int     offset,
-                           unsigned int     len,
-                           qsortAtomicData *atomicData,
-                           qsortRingbuf    *atomicDataStack,
-                           unsigned int     source_is_indata,
-                           unsigned int     depth)
+                                                              unsigned        *outdata,
+                                                              unsigned int     offset,
+                                                              unsigned int     len,
+                                                              qsortAtomicData *atomicData,
+                                                              qsortRingbuf    *atomicDataStack,
+                                                              unsigned int     source_is_indata,
+                                                              unsigned int     depth)
 {
     // Handle to thread block group
     cg::thread_block cta = cg::this_thread_block();
