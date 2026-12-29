@@ -709,7 +709,6 @@ inline bool sdkCompareBin2BinFloat(const char *src_file, const char *ref_file,
                                    const float threshold, char *exec_path) {
   float *src_buffer = NULL, *ref_buffer = NULL;
   FILE *src_fp = NULL, *ref_fp = NULL;
-  size_t fsize = 0;
 
   uint64_t error_count = 0;
 
@@ -751,16 +750,27 @@ inline bool sdkCompareBin2BinFloat(const char *src_file, const char *ref_file,
           "> compareBin2Bin <float> nelements=%d, epsilon=%4.2f,"
           " threshold=%4.2f\n",
           nelements, epsilon, threshold);
-      fsize = fread(src_buffer, sizeof(float), nelements, src_fp);
-      printf("   src_file <%s>, size=%d bytes\n", src_file,
-             static_cast<int>(fsize * sizeof(float)));
-      fsize = fread(ref_buffer, sizeof(float), nelements, ref_fp);
-      printf("   ref_file <%s>, size=%d bytes\n", ref_file_path,
-             static_cast<int>(fsize * sizeof(float)));
-
-      if (!compareDataAsFloatThreshold<float, float>(
-              ref_buffer, src_buffer, nelements, epsilon, threshold)) {
+      if (nelements != 0 && (!src_buffer || !ref_buffer)) {
+        printf("   Unable to allocate comparison buffers\n");
         error_count++;
+      } else {
+        const size_t src_count =
+            fread(src_buffer, sizeof(float), nelements, src_fp);
+        const size_t ref_count =
+            fread(ref_buffer, sizeof(float), nelements, ref_fp);
+        printf("   src_file <%s>, size=%zu bytes\n", src_file,
+               src_count * sizeof(float));
+        printf("   ref_file <%s>, size=%zu bytes\n", ref_file_path,
+               ref_count * sizeof(float));
+
+        if (src_count != nelements || ref_count != nelements) {
+          printf("   Expected %u floats from each file; read %zu and %zu\n",
+                 nelements, src_count, ref_count);
+          error_count++;
+        } else if (!compareDataAsFloatThreshold<float, float>(
+                       ref_buffer, src_buffer, nelements, epsilon, threshold)) {
+          error_count++;
+        }
       }
 
       fclose(src_fp);
