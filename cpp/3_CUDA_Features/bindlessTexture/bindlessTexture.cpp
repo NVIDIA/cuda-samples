@@ -98,7 +98,7 @@ char **pArgv = NULL;
 
 extern "C" void initAtlasAndImages(const Image *images, size_t numImages, cudaExtent atlasSize);
 extern "C" void deinitAtlasAndImages();
-extern "C" void randomizeAtlas();
+extern "C" void updateAtlas(bool useReferenceLayout);
 extern "C" void renderAtlasImage(dim3 gridSize, dim3 blockSize, uint *d_output, uint imageW, uint imageH, float lod);
 
 void computeFPS()
@@ -189,7 +189,7 @@ void keyboard(unsigned char key, int x, int y)
         break;
 
     case 'r':
-        randomizeAtlas();
+        updateAtlas(false);
         break;
 
     case ' ':
@@ -258,8 +258,20 @@ uchar *loadRawFile(const char *filename, size_t size)
     }
 
     uchar *data = (uchar *)malloc(size);
-    size_t read = fread(data, 1, size, fp);
+    if (!data) {
+        fclose(fp);
+        return nullptr;
+    }
+
+    size_t read  = fread(data, 1, size, fp);
+    bool   valid = read == size && fgetc(fp) == EOF && !ferror(fp);
     fclose(fp);
+
+    if (!valid) {
+        fprintf(stderr, "Expected exactly %zu bytes in '%s'\n", size, filename);
+        free(data);
+        return nullptr;
+    }
 
     printf("Read '%s', %zu bytes\n", filename, read);
 
@@ -296,16 +308,19 @@ void runAutoTest(const char *ref_file, char *exec_path)
     checkCudaErrors(cudaDeviceSynchronize());
     getLastCudaError("render_kernel failed");
 
-    void *h_output = malloc(windowBytes);
+    uchar *h_output = static_cast<uchar *>(malloc(windowBytes));
     checkCudaErrors(cudaMemcpy(h_output, d_output, windowBytes, cudaMemcpyDeviceToHost));
+    char  *refPath   = sdkFindFilePath(ref_file, exec_path);
+    uchar *reference = refPath ? loadRawFile(refPath, windowBytes) : nullptr;
+    free(refPath);
     sdkDumpBin(h_output, (unsigned int)windowBytes, "bindlessTexture.bin");
 
-    bool bTestResult = sdkCompareBin2BinFloat("bindlessTexture.bin",
-                                              sdkFindFilePath(ref_file, exec_path),
-                                              windowSize.x * windowSize.y,
-                                              MAX_EPSILON_ERROR,
-                                              THRESHOLD,
-                                              exec_path);
+    // The kernel writes four unsigned bytes per pixel. Compare each channel in byte units.
+    bool bTestResult = reference
+                    && compareDataAsFloatThreshold<uchar, float>(
+                           reference, h_output, static_cast<unsigned int>(windowBytes), MAX_EPSILON_ERROR, THRESHOLD);
+    printf("  %s\n", bTestResult ? "OK" : "FAILED");
+    free(reference);
 
     checkCudaErrors(cudaFree(d_output));
     free(h_output);
@@ -401,6 +416,7 @@ int main(int argc, char **argv)
     }
 
     loadImageData(argv[0]);
+    updateAtlas(ref_file != nullptr);
 
     if (ref_file) {
         runAutoTest(ref_file, argv[0]);

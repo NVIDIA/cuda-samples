@@ -269,16 +269,31 @@ uint getMipMapLevels(cudaExtent size)
 //////////////////////////////////////////////////////////////////////////
 // Initalization
 
-extern "C" void randomizeAtlas()
+extern "C" void updateAtlas(bool useReferenceLayout)
 {
     uint2 *h_data = (uint2 *)atlasImage.h_data;
 
-    // assign random texture object handles to our atlas image tiles
+#ifndef SHOW_MIPMAPS
+    // Match the tiles in ref_bindlessTexture.bin. The same srand seed gives different
+    // rand() sequences across C libraries. Keep interactive rendering random.
+    static constexpr unsigned int referenceLayout[4][4] = {
+        {2, 1, 1, 1},
+        {2, 0, 0, 2},
+        {1, 1, 1, 2},
+        {1, 1, 2, 1},
+    };
+    if (useReferenceLayout) {
+        checkHost(atlasImage.size.width == 4 && atlasImage.size.height == 4);
+        checkHost(contentImages.size() == 3);
+    }
+#endif
+
     for (size_t i = 0; i < atlasImage.size.width * atlasImage.size.height; i++) {
 #ifdef SHOW_MIPMAPS
         h_data[i] = encodeTextureObject(contentImages[0].textureObject);
 #else
-        h_data[i] = encodeTextureObject(contentImages[rand() % contentImages.size()].textureObject);
+        const size_t index = useReferenceLayout ? referenceLayout[i / 4][i % 4] : rand() % contentImages.size();
+        h_data[i]          = encodeTextureObject(contentImages[index].textureObject);
 #endif
     }
 
@@ -408,8 +423,6 @@ extern "C" void initAtlasAndImages(const Image *images, size_t numImages, cudaEx
     texDescr.readMode         = cudaReadModeElementType;
 
     checkCudaErrors(cudaCreateTextureObject(&atlasImage.textureObject, &texRes, &texDescr, NULL));
-
-    randomizeAtlas();
 }
 
 #endif // #ifndef _SIMPLETEXTURE3D_KERNEL_CU_
