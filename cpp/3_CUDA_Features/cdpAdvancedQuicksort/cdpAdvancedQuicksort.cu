@@ -41,6 +41,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 #include <cooperative_groups.h>
+#include <cuda/atomic>
 #include <thrust/device_vector.h>
 #include <thrust/random.h>
 
@@ -140,13 +141,13 @@ template <typename T> static __device__ void ringbufFree(qsortRingbuf *ringbuf, 
 // __launch_bounds__ caps registers to the launch block size so -G (device-debug) builds stay
 // within the per-block register limit (big register usage under -G overflows it on Blackwell sm_110+).
 __launch_bounds__(QSORT_BLOCKSIZE) __global__ void qsort_warp(unsigned        *indata,
-                           unsigned        *outdata,
-                           unsigned int     offset,
-                           unsigned int     len,
-                           qsortAtomicData *atomicData,
-                           qsortRingbuf    *atomicDataStack,
-                           unsigned int     source_is_indata,
-                           unsigned int     depth)
+                                                              unsigned        *outdata,
+                                                              unsigned int     offset,
+                                                              unsigned int     len,
+                                                              qsortAtomicData *atomicData,
+                                                              qsortRingbuf    *atomicDataStack,
+                                                              unsigned int     source_is_indata,
+                                                              unsigned int     depth)
 {
     // Handle to thread block group
     cg::thread_block cta = cg::this_thread_block();
@@ -216,42 +217,34 @@ __launch_bounds__(QSORT_BLOCKSIZE) __global__ void qsort_warp(unsigned        *i
     my_offset += greater ? gt_offset : lt_offset;
     outdata[offset + my_offset] = data;
 
-    // Count up if we're the last warp in. If so, then Kepler will launch the next
-    // set of sorts directly from here.
-    if (lane_id == 0) {
-        // Count "elements written". If I wrote the last one, then trigger the next
-        // qsorts
-        unsigned int mycount = lt_count + gt_count;
+    // Make the partition writes visible to this warp's leader.
+    active.sync();
 
-        if (atomicAdd((unsigned int *)&atomicData->sorted_count, mycount) + mycount == len) {
-            // We're the last warp to do any sorting. Therefore it's up to us to
-            // launch the next stage.
+    if (lane_id == 0) {
+        // A warp with an empty left side contains either only values > pivot
+        // or only values == pivot (after the second ballot).
+        if (lt_count == 0 && data > pivot)
+            atomicExch(&atomicData->has_all_greater_warp, 1U);
+
+        // Publish the flag and the writes from each warp to the leader
+        // that launches the next stage.
+        unsigned int                                              mycount = lt_count + gt_count;
+        cuda::atomic_ref<unsigned int, cuda::thread_scope_device> count(atomicData->sorted_count);
+        if (count.fetch_add(mycount, cuda::memory_order_acq_rel) + mycount == len) {
             unsigned int lt_len = atomicData->lt_offset;
             unsigned int gt_len = atomicData->gt_offset;
+
+            const bool all_equal = lt_len == 0 && !atomicData->has_all_greater_warp;
+            ringbufFree<qsortAtomicData>(atomicDataStack, atomicData);
+
+            // A uniform range is already correct in both buffers. With a
+            // mix of equal and greater warps, keep sorting the right side.
+            if (all_equal)
+                return;
 
             cudaStream_t lstream, rstream;
             cudaStreamCreateWithFlags(&lstream, cudaStreamNonBlocking);
             cudaStreamCreateWithFlags(&rstream, cudaStreamNonBlocking);
-
-            // Begin by freeing our atomicData storage. It's better for the ringbuffer
-            // algorithm
-            // if we free when we're done, rather than re-using (makes for less
-            // fragmentation).
-            ringbufFree<qsortAtomicData>(atomicDataStack, atomicData);
-
-            // Exceptional case: if "lt_len" is zero, then all values in the batch
-            // are equal. We are then done (may need to copy into correct buffer,
-            // though)
-            if (lt_len == 0) {
-                if (source_is_indata)
-                    cudaMemcpyAsync(indata + offset,
-                                    outdata + offset,
-                                    gt_len * sizeof(unsigned),
-                                    cudaMemcpyDeviceToDevice,
-                                    lstream);
-
-                return;
-            }
 
             // Start with lower half first
             if (lt_len > BITONICSORT_LEN) {
@@ -271,7 +264,8 @@ __launch_bounds__(QSORT_BLOCKSIZE) __global__ void qsort_warp(unsigned        *i
                     if ((atomicData = ringbufAlloc<qsortAtomicData>(atomicDataStack)) == NULL)
                         printf("Stack-allocation error. Failing left child launch.\n");
                     else {
-                        atomicData->lt_offset = atomicData->gt_offset = atomicData->sorted_count = 0;
+                        atomicData->lt_offset = atomicData->gt_offset = 0;
+                        atomicData->sorted_count = atomicData->has_all_greater_warp = 0;
                         unsigned int numblocks =
                             (unsigned int)(lt_len + (QSORT_BLOCKSIZE - 1)) >> QSORT_BLOCKSIZE_SHIFT;
                         qsort_warp<<<numblocks, QSORT_BLOCKSIZE, 0, lstream>>>(
@@ -307,7 +301,8 @@ __launch_bounds__(QSORT_BLOCKSIZE) __global__ void qsort_warp(unsigned        *i
                     if ((atomicData = ringbufAlloc<qsortAtomicData>(atomicDataStack)) == NULL)
                         printf("Stack allocation error! Failing right-side launch.\n");
                     else {
-                        atomicData->lt_offset = atomicData->gt_offset = atomicData->sorted_count = 0;
+                        atomicData->lt_offset = atomicData->gt_offset = 0;
+                        atomicData->sorted_count = atomicData->has_all_greater_warp = 0;
                         unsigned int numblocks =
                             (unsigned int)(gt_len + (QSORT_BLOCKSIZE - 1)) >> QSORT_BLOCKSIZE_SHIFT;
                         qsort_warp<<<numblocks, QSORT_BLOCKSIZE, 0, rstream>>>(outdata,

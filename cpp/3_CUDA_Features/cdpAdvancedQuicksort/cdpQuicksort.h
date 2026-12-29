@@ -40,11 +40,11 @@
 ////////////////////////////////////////////////////////////////////////////////
 typedef struct __align__(128) qsortAtomicData_t
 {
-    volatile unsigned int lt_offset;    // Current output offset for <pivot
-    volatile unsigned int gt_offset;    // Current output offset for >pivot
-    volatile unsigned int sorted_count; // Total count sorted, for deciding when
-                                        // to launch next wave
-    volatile unsigned int index;        // Ringbuf tracking index. Can be ignored if not using ringbuf.
+    volatile unsigned int lt_offset;            // Number of elements reserved on the left
+    volatile unsigned int gt_offset;            // Number of elements reserved on the right
+    unsigned int          sorted_count;         // Number of elements reported by warp leaders
+    unsigned int          has_all_greater_warp; // A warp contained only values strictly greater than the pivot
+    volatile unsigned int index;                // Ringbuf tracking index. Can be ignored if not using ringbuf.
 } qsortAtomicData;
 
 ////////////////////////////////////////////////////////////////////////////////
