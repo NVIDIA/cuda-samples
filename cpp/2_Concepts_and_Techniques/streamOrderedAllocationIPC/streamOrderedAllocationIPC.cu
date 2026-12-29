@@ -92,7 +92,11 @@ static void barrierWait(volatile int *barrier, volatile int *sense, unsigned int
         ;
 }
 
-static void childProcess(int id)
+// A mismatch is reported after the last barrier. Earlier failures can leave
+// other children blocked, so the parent must distinguish the two cases.
+static constexpr int verificationFailure = 3;
+
+static int childProcess(int id)
 {
     volatile shmStruct *shm = NULL;
     cudaStream_t        stream;
@@ -222,6 +226,7 @@ static void childProcess(int id)
 
     printf("Process %d: verifying...\n", id);
 
+    int result = EXIT_SUCCESS;
     // The contents should have the id of the sibling just after me
     char compareId = (char)((id + 1) % procCount);
     for (unsigned long long j = 0; j < DATA_SIZE; j++) {
@@ -231,6 +236,8 @@ static void childProcess(int id)
                    j,
                    (int)verification_buffer[j],
                    (int)compareId);
+            result = verificationFailure;
+            break;
         }
     }
 
@@ -245,9 +252,10 @@ static void childProcess(int id)
     checkCudaErrors(cudaStreamDestroy(stream));
 
     printf("Process %d complete!\n", id);
+    return result;
 }
 
-static void parentProcess(char *app)
+static int parentProcess(char *app)
 {
     sharedMemoryInfo            info;
     int                         devCount, i;
@@ -442,11 +450,16 @@ static void parentProcess(char *app)
     }
     checkIpcErrors(ipcCloseSocket(ipcParentHandle));
 
-    // And wait for them to finish
+    // Finish reaping the children on a mismatch before releasing shared resources.
+    int result = EXIT_SUCCESS;
     for (i = 0; i < processes.size(); i++) {
-        if (waitProcess(&processes[i]) != EXIT_SUCCESS) {
+        const int status = waitProcess(&processes[i]);
+        if (status != EXIT_SUCCESS) {
             printf("Process %d failed!\n", i);
-            exit(EXIT_FAILURE);
+            if (status != verificationFailure) {
+                exit(EXIT_FAILURE);
+            }
+            result = EXIT_FAILURE;
         }
     }
 
@@ -459,6 +472,7 @@ static void parentProcess(char *app)
     }
 
     sharedMemoryClose(&info);
+    return result;
 }
 
 // Host code
@@ -469,11 +483,8 @@ int main(int argc, char **argv)
     return EXIT_WAIVED;
 #else
     if (argc == 1) {
-        parentProcess(argv[0]);
+        return parentProcess(argv[0]);
     }
-    else {
-        childProcess(atoi(argv[1]));
-    }
-    return EXIT_SUCCESS;
+    return childProcess(atoi(argv[1]));
 #endif
 }
