@@ -197,7 +197,7 @@ __global__ void complexVector(int *d_result)
 //
 ////////////////////////////////////////////////////////////////////////////////
 
-bool checkResult(int *d_result, int N)
+bool checkResult(int *d_result, int N, int expectedValues)
 {
     std::vector<int> h_result;
     h_result.resize(N);
@@ -205,22 +205,16 @@ bool checkResult(int *d_result, int N)
     checkCudaErrors(cudaMemcpy(&h_result[0], d_result, N * sizeof(int), cudaMemcpyDeviceToHost));
     std::sort(h_result.begin(), h_result.end());
 
-    bool success = true;
-    bool test    = false;
-
-    int value = 0;
-
+    // After sorting, failed pops must precede exactly the values [0, expectedValues).
+    const int emptyCount = N - expectedValues;
     for (int i = 0; i < N; ++i) {
-        if (h_result[i] != -1) {
-            test = true;
-        }
-
-        if (test && (value++) != h_result[i]) {
-            success = false;
+        const int expected = (i < emptyCount) ? -1 : i - emptyCount;
+        if (h_result[i] != expected) {
+            return false;
         }
     }
 
-    return success;
+    return true;
 }
 
 bool testContainer(Container<int> **d_container, int blocks, int threads)
@@ -233,7 +227,8 @@ bool testContainer(Container<int> **d_container, int blocks, int threads)
     containerDelete<<<1, 1>>>(d_container);
     checkCudaErrors(cudaDeviceSynchronize());
 
-    bool success = checkResult(d_result, blocks * threads);
+    // One thread per block pushes its block index.
+    bool success = checkResult(d_result, blocks * threads, blocks);
 
     cudaFree(d_result);
 
@@ -248,7 +243,8 @@ bool testPlacementNew(int threads)
     placementNew<<<1, threads>>>(d_result);
     checkCudaErrors(cudaDeviceSynchronize());
 
-    bool success = checkResult(d_result, threads);
+    // Only even-numbered threads push a value.
+    bool success = checkResult(d_result, threads, (threads + 1) / 2);
 
     cudaFree(d_result);
 
@@ -263,7 +259,8 @@ bool testComplexType(int threads)
     complexVector<<<1, threads>>>(d_result);
     checkCudaErrors(cudaDeviceSynchronize());
 
-    bool success = checkResult(d_result, threads);
+    // Only even-numbered threads push a value.
+    bool success = checkResult(d_result, threads, (threads + 1) / 2);
 
     cudaFree(d_result);
 
