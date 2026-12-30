@@ -52,13 +52,16 @@ __global__ void resizeBGRplanarBatchKernel(cudaTextureObject_t texSrc,
     if (x >= (int)(cropW / scaleX) || y >= (int)(cropH / scaleY))
         return;
 
+    // The texture stacks all planes vertically. Keep both rows of the linear filter inside the current plane.
+    const float srcY = fminf(fmaxf(y * scaleY + cropY, 0.5f), nSrcHeight - 0.5f);
+
     int    frameSize = nDstPitch * nDstHeight;
     float *p         = NULL;
     for (int i = blockIdx.z; i < batch; i += gridDim.z) {
 #pragma unroll
         for (int channel = 0; channel < 3; channel++) {
             p  = pDst + i * 3 * frameSize + y * nDstPitch + x + channel * frameSize;
-            *p = tex2D<float>(texSrc, x * scaleX + cropX, ((3 * i + channel) * nSrcHeight + y * scaleY + cropY));
+            *p = tex2D<float>(texSrc, x * scaleX + cropX, (3 * i + channel) * nSrcHeight + srcY);
         }
     }
 }
