@@ -215,7 +215,8 @@ int runTest(int argc, char **argv)
     //////////////////////////////////////////////////////////////////////////////
     // Device solution
 
-    // Enlarge the per-thread device stack: under -G the CUB warpspeed inclusive_scan is not inlined and its deep call chain overflows the default 1KB stack.
+    // Enlarge the per-thread device stack: under -G the CUB warpspeed inclusive_scan is not inlined and its deep call
+    // chain overflows the default 1KB stack.
     checkCudaErrors(cudaDeviceSetLimit(cudaLimitStackSize, 8192));
 
     // Execution configuration
@@ -296,7 +297,10 @@ computeVisibilities_kernel(const float *angles, const float *scannedAngles, int 
     uint i = blockDim.x * blockIdx.x + threadIdx.x;
 
     if (i < numAngles) {
-        visibilities[i] = scannedAngles[i] <= angles[i];
+        // The inclusive maximum through i - 1 is the horizon before this sample.
+        // Match lineOfSight_gold: a point on the horizon is already occluded.
+        const float previousMax = i == 0 ? asinf(-1.0f) : scannedAngles[i - 1];
+        visibilities[i]         = angles[i] > previousMax;
     }
 }
 
