@@ -362,7 +362,8 @@ extern "C" __global__ void multiGpuConjugateGradient(int            *I,
         x[i] = 0.0;
     }
 
-    cg::sync(grid);
+    // A boundary row can read an x element initialized by another GPU.
+    peer_group.sync();
 
     gpuSpMV(I, J, val, nnz, N, alpha, x, Ax, peer_group);
 
