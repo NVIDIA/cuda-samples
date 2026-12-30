@@ -59,6 +59,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 #if defined(__APPLE__) || defined(MACOSX)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -434,6 +435,54 @@ void runCuda()
     checkCudaErrors(cudaGraphicsUnmapResources(1, &cuda_slopeVB_resource, 0));
 }
 
+// Exercise the real component used for rendering with a wave whose height and
+// central differences are known independently of the host random number generator.
+static bool checkOceanWave()
+{
+    // At t = 0 this coefficient and its conjugate give cos(a) + 0.5*sin(a),
+    // where a = (x - y)*pi/2 after the checkerboard sign correction.
+    const float2 coefficient = make_float2(0.5f, -0.25f);
+    const int    bin         = (meshSize / 4) * spectrumW + 3 * meshSize / 4;
+    checkCudaErrors(cudaMemset(d_h0, 0, spectrumW * spectrumH * sizeof(float2)));
+    checkCudaErrors(cudaMemcpy(d_h0 + bin, &coefficient, sizeof(coefficient), cudaMemcpyHostToDevice));
+
+    cudaGenerateSpectrumKernel(d_h0, d_ht, spectrumW, meshSize, meshSize, 0.0f, patchSize);
+    checkCudaErrors(cufftExecC2C(fftPlan, d_ht, d_ht, CUFFT_INVERSE));
+    cudaUpdateHeightmapKernel(g_hptr, d_ht, meshSize, meshSize, false);
+    cudaCalculateSlopeKernel(g_hptr, g_sptr, meshSize, meshSize);
+
+    std::vector<float>  heights(meshSize * meshSize);
+    std::vector<float2> slopes(meshSize * meshSize);
+    checkCudaErrors(cudaMemcpy(heights.data(), g_hptr, heights.size() * sizeof(float), cudaMemcpyDeviceToHost));
+    checkCudaErrors(cudaMemcpy(slopes.data(), g_sptr, slopes.size() * sizeof(float2), cudaMemcpyDeviceToHost));
+
+    const float wave[] = {1.0f, 0.5f, -1.0f, -0.5f};
+    const float eps    = 1e-5f;
+    for (unsigned int y = 0; y < meshSize; ++y) {
+        for (unsigned int x = 0; x < meshSize; ++x) {
+            const int   i        = y * meshSize + x;
+            const int   phase    = (x + meshSize - y) % 4;
+            const bool  boundary = x == 0 || y == 0 || x == meshSize - 1 || y == meshSize - 1;
+            const float dx       = boundary ? 0.0f : wave[(phase + 1) % 4] - wave[(phase + 3) % 4];
+
+            if (!(fabsf(heights[i] - wave[phase]) < eps && fabsf(slopes[i].x - dx) < eps
+                  && fabsf(slopes[i].y + dx) < eps)) {
+                printf("Wave mismatch at (%u, %u): height and slopes (%g, %g, %g), expected (%g, %g, %g)\n",
+                       x,
+                       y,
+                       heights[i],
+                       slopes[i].x,
+                       slopes[i].y,
+                       wave[phase],
+                       dx,
+                       -dx);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void runCudaTest(char *exec_path)
 {
     checkCudaErrors(cudaMalloc((void **)&g_hptr, meshSize * meshSize * sizeof(float)));
@@ -479,6 +528,11 @@ void runCudaTest(char *exec_path)
         }
 
         free(sptr);
+    }
+
+    // Reuse the test buffers after both reference files have been compared.
+    if (!checkOceanWave()) {
+        g_TotalErrors++;
     }
 
     checkCudaErrors(cudaFree(g_hptr));
