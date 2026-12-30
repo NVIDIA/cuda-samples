@@ -110,13 +110,10 @@ RNG::RNG(unsigned long prngSeed, unsigned int qrngDimensions, unsigned int nSamp
         throw runtime_error(msg);
     }
 
-    // Setup initial parameters
+    // Select XORWOW before resetSeed() computes the batch size from m_pCurrent.
+    m_pCurrent = &m_prng;
     resetSeed();
     updateDimensions();
-    setBatchSize();
-
-    // Set default RNG to be pseudo-random (XORWOW)
-    m_pCurrent = &m_prng;
 }
 
 RNG::~RNG()
