@@ -53,23 +53,25 @@ __global__ static void resizeNV12BatchKernel(cudaTextureObject_t texSrcLuma,
     float fxScale = 1.0f * nSrcWidth / nDstWidth;
     float fyScale = 1.0f * nSrcHeight / nDstHeight;
 
-    uint8_t *p            = pDstNv12 + px + py * nDstPitch;
-    int      hh           = nDstHeight * 3 / 2;
-    int      nByte        = nDstPitch * hh;
-    int      px_fxScale   = px * fxScale;
-    int      px_fxScale_1 = (px + 1) * fxScale;
-    int      py_fyScale   = py * fyScale;
-    int      py_fyScale_1 = (py + 1) * fyScale;
+    const int srcFrameRows = nSrcHeight * 3 / 2;
+    const int dstFrameRows = nDstHeight * 3 / 2;
+    const int srcX0        = px * fxScale;
+    const int srcX1        = (px + 1) * fxScale;
+    const int srcY0        = py * fyScale;
+    const int srcY1        = (py + 1) * fyScale;
+    const int srcUVY       = y * fyScale;
 
     for (int i = blockIdx.z; i < nBatchSize; i += gridDim.z) {
-        *(uchar2 *)p               = make_uchar2(tex2D<uint8_t>(texSrcLuma, px_fxScale, py_fyScale),
-                                   tex2D<uint8_t>(texSrcLuma, px_fxScale_1, py_fyScale));
-        *(uchar2 *)(p + nDstPitch) = make_uchar2(tex2D<uint8_t>(texSrcLuma, px_fxScale, py_fyScale_1),
-                                                 tex2D<uint8_t>(texSrcLuma, px_fxScale_1, py_fyScale_1));
+        // The grid may cover only part of the batch in z. Use i for both input planes and the destination.
+        const int srcRow = i * srcFrameRows;
+        uint8_t  *p      = pDstNv12 + (static_cast<size_t>(i) * dstFrameRows + py) * nDstPitch + px;
+
+        *(uchar2 *)p               = make_uchar2(tex2D<uint8_t>(texSrcLuma, srcX0, srcRow + srcY0),
+                                   tex2D<uint8_t>(texSrcLuma, srcX1, srcRow + srcY0));
+        *(uchar2 *)(p + nDstPitch) = make_uchar2(tex2D<uint8_t>(texSrcLuma, srcX0, srcRow + srcY1),
+                                                 tex2D<uint8_t>(texSrcLuma, srcX1, srcRow + srcY1));
         *(uchar2 *)(p + (nDstHeight - y) * nDstPitch) =
-            tex2D<uchar2>(texSrcChroma, x * fxScale, (hh * i + nDstHeight + y) * fyScale);
-        p += nByte;
-        py += hh;
+            tex2D<uchar2>(texSrcChroma, x * fxScale, srcRow + nSrcHeight + srcUVY);
     }
 }
 
