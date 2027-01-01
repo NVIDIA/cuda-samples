@@ -54,10 +54,14 @@ __global__ void d_filter_surface3d(int                 filterSize,
     }
 
     float  filtered  = 0;
-    float4 basecoord = make_float4(x, y, z, 0);
+    float3 basecoord = make_float3(x, y, z);
+    float3 size      = make_float3(volumeSize.width, volumeSize.height, volumeSize.depth);
 
     for (int i = 0; i < filterSize; i++) {
-        float4 coord = basecoord + c_filterData[i];
+        // stay inside the volume: the texture would wrap around to the opposite side
+        float3 voxel = clamp(basecoord + make_float3(c_filterData[i]), make_float3(0.0f), size - 1.0f);
+        // the texture uses normalized coordinates, where the center of voxel n is at (n + 0.5) / size
+        float3 coord = (voxel + 0.5f) / size;
         filtered += tex3D<float>(volumeTexIn, coord.x, coord.y, coord.z) * c_filterData[i].w;
     }
 
