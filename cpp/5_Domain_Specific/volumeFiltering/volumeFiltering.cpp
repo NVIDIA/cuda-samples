@@ -90,6 +90,8 @@ Volume volumeOriginal;
 Volume volumeFilter0;
 Volume volumeFilter1;
 
+Volume *volumeRender = &volumeOriginal; // volume to display: the output of the last filter() call
+
 GLuint                       pbo       = 0;     // OpenGL pixel buffer object
 GLuint                       volumeTex = 0;     // OpenGL texture object
 struct cudaGraphicsResource *cuda_pbo_resource; // CUDA Graphics Resource (to transfer PBO)
@@ -208,7 +210,7 @@ void filter()
 
     FilterKernel_update(filterFactor);
 
-    Volume *volumeRender = VolumeFilter_runFilter(
+    volumeRender = VolumeFilter_runFilter(
         &volumeOriginal, &volumeFilter0, &volumeFilter1, filterIterations, 3 * 3 * 3, filterWeights, filterBias);
 }
 
@@ -242,7 +244,7 @@ void render()
                         brightness,
                         transferOffset,
                         transferScale,
-                        volumeOriginal.volumeTex);
+                        volumeRender->volumeTex);
 
     getLastCudaError("render kernel failed");
 
@@ -350,7 +352,9 @@ void keyboard(unsigned char key, int x, int y)
 
     case 'f':
         linearFiltering = !linearFiltering;
-        VolumeRender_setTextureFilterMode(linearFiltering, &volumeOriginal);
+        // the displayed volume is one of these two
+        VolumeRender_setTextureFilterMode(linearFiltering, &volumeFilter0);
+        VolumeRender_setTextureFilterMode(linearFiltering, &volumeFilter1);
         break;
 
     case 'p':
@@ -556,7 +560,7 @@ void initData(int argc, char **argv)
     // parse arguments
     char *filename;
 
-    if (getCmdLineArgumentString(argc, (const char **)argv, "file", &filename)) {
+    if (getCmdLineArgumentString(argc, (const char **)argv, "volume", &filename)) {
         volumeFilename = filename;
     }
 
@@ -658,7 +662,7 @@ void runSingleTest(const char *ref_file, const char *exec_path)
                             brightness,
                             transferOffset,
                             transferScale,
-                            volumeOriginal.volumeTex);
+                            volumeRender->volumeTex);
     }
 
     cudaDeviceSynchronize();
@@ -698,7 +702,7 @@ void runSingleTest(const char *ref_file, const char *exec_path)
 void printHelp()
 {
     printf("\nUsage: volumeFiltering <options>\n");
-    printf("\t\t-file = filename.raw (volume file for input)\n\n");
+    printf("\t\t-volume = filename.raw (volume file for input)\n\n");
     printf("\t\t-size = 64 (volume size, isotropic)\n\n");
     printf("\t\t-xsize = 128 (volume size, anisotropic)\n\n");
     printf("\t\t-ysize = 128 (volume size, anisotropic)\n\n");
