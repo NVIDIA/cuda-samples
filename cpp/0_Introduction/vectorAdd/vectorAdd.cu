@@ -33,12 +33,12 @@
  * of the programming guide with some additions like error checking.
  */
 
-#include <cuda_runtime_api.h>
-#include <memory.h>
 #include <cstdlib>
 #include <ctime>
-#include <stdio.h>
 #include <cuda/cmath>
+#include <cuda_runtime_api.h>
+#include <memory.h>
+#include <stdio.h>
 /**
  * CUDA Kernel Device code
  *
@@ -47,38 +47,33 @@
  */
 
 
-__global__ void vecAdd(float* A, float* B, float* C, int vectorLength)
+__global__ void vecAdd(float *A, float *B, float *C, int vectorLength)
 {
-    int workIndex = threadIdx.x + blockIdx.x*blockDim.x;
-    if(workIndex < vectorLength)
-    {
+    int workIndex = threadIdx.x + blockIdx.x * blockDim.x;
+    if (workIndex < vectorLength) {
         C[workIndex] = A[workIndex] + B[workIndex];
     }
 }
 
-void initArray(float* A, int length)
+void initArray(float *A, int length)
 {
-     std::srand(std::time({}));
-    for(int i=0; i<length; i++)
-    {
+    std::srand(std::time({}));
+    for (int i = 0; i < length; i++) {
         A[i] = rand() / (float)RAND_MAX;
     }
 }
 
-void serialVecAdd(float* A, float* B, float* C,  int length)
+void serialVecAdd(float *A, float *B, float *C, int length)
 {
-    for(int i=0; i<length; i++)
-    {
+    for (int i = 0; i < length; i++) {
         C[i] = A[i] + B[i];
     }
 }
 
-bool vectorApproximatelyEqual(float* A, float* B, int length, float epsilon=0.00001)
+bool vectorApproximatelyEqual(float *A, float *B, int length, float epsilon = 0.00001)
 {
-    for(int i=0; i<length; i++)
-    {
-        if(fabs(A[i] -B[i]) > epsilon)
-        {
+    for (int i = 0; i < length; i++) {
+        if (!(fabs(A[i] - B[i]) <= epsilon)) {
             printf("Index %d mismatch: %f != %f", i, A[i], B[i]);
             return false;
         }
@@ -86,26 +81,25 @@ bool vectorApproximatelyEqual(float* A, float* B, int length, float epsilon=0.00
     return true;
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     int vectorLength = 1024;
-    if(argc >=2)
-    {
+    if (argc >= 2) {
         vectorLength = std::atoi(argv[1]);
     }
 
-    //unified-memory-example-begin
+    // unified-memory-example-begin
 
     // Pointers to memory vectors
-    float* A = nullptr;
-    float* B = nullptr;
-    float* C = nullptr;
-    float* comparisonResult = (float*)malloc(vectorLength*sizeof(float));
+    float *A                = nullptr;
+    float *B                = nullptr;
+    float *C                = nullptr;
+    float *comparisonResult = (float *)malloc(vectorLength * sizeof(float));
 
     // Use unified memory to allocate buffers
-    cudaMallocManaged(&A, vectorLength*sizeof(float));
-    cudaMallocManaged(&B, vectorLength*sizeof(float));
-    cudaMallocManaged(&C, vectorLength*sizeof(float));
+    cudaMallocManaged(&A, vectorLength * sizeof(float));
+    cudaMallocManaged(&B, vectorLength * sizeof(float));
+    cudaMallocManaged(&C, vectorLength * sizeof(float));
 
     // Initialize vectors on the host
     initArray(A, vectorLength);
@@ -114,7 +108,7 @@ int main(int argc, char** argv)
     // Launch the kernel. Unified memory will make sure A, B, and C are
     // accessible to the GPU
     int threads = 256;
-    int blocks = cuda::ceil_div(vectorLength, threads);
+    int blocks  = cuda::ceil_div(vectorLength, threads);
     vecAdd<<<blocks, threads>>>(A, B, C, vectorLength);
     // Wait for the kernel to complete execution
     cudaDeviceSynchronize();
@@ -123,12 +117,11 @@ int main(int argc, char** argv)
     serialVecAdd(A, B, comparisonResult, vectorLength);
 
     // Confirm that CPU and GPU got the same answer
-    if(vectorApproximatelyEqual(C, comparisonResult, vectorLength))
-    {
+    const bool match = vectorApproximatelyEqual(C, comparisonResult, vectorLength);
+    if (match) {
         printf("Unified Memory: CPU and GPU answers match\n");
     }
-    else
-    {
+    else {
         printf("Unified Memory: Error - CPU and GPU answers do not match\n");
     }
 
@@ -138,7 +131,7 @@ int main(int argc, char** argv)
     cudaFree(C);
     free(comparisonResult);
 
-    //unified-memory-example-end	
+    // unified-memory-example-end
 
-    return 0;
+    return match ? EXIT_SUCCESS : EXIT_FAILURE;
 }
