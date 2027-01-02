@@ -73,7 +73,7 @@ void serialVecAdd(float *A, float *B, float *C, int length)
 bool vectorApproximatelyEqual(float *A, float *B, int length, float epsilon = 0.00001)
 {
     for (int i = 0; i < length; i++) {
-        if (fabs(A[i] - B[i]) > epsilon) {
+        if (!(fabs(A[i] - B[i]) <= epsilon)) {
             printf("Index %d mismatch: %f != %f", i, A[i], B[i]);
             return false;
         }
@@ -117,7 +117,8 @@ int main(int argc, char **argv)
     serialVecAdd(A, B, comparisonResult, vectorLength);
 
     // Confirm that CPU and GPU got the same answer
-    if (vectorApproximatelyEqual(C, comparisonResult, vectorLength)) {
+    const bool match = vectorApproximatelyEqual(C, comparisonResult, vectorLength);
+    if (match) {
         printf("Unified Memory: CPU and GPU answers match\n");
     }
     else {
@@ -132,5 +133,5 @@ int main(int argc, char **argv)
 
     // unified-memory-example-end
 
-    return 0;
+    return match ? EXIT_SUCCESS : EXIT_FAILURE;
 }
